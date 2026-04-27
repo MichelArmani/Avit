@@ -193,3 +193,48 @@ def create_app():
             payload['routing'] = Config.ROUTING_PROVIDER
             payload['sms'] = Config.SMS_PROVIDER
         return jsonify(payload), 200
+
+    @app.route('/config', methods=['GET'])
+    def public_config():
+        """Configuración pública para la app (sin secretos)."""
+        return jsonify(
+            {
+                'data': {
+                    'app_version': Config.APP_VERSION,
+                    'environment': Config.ENVIRONMENT,
+                    'login_method': Config.LOGIN_METHOD,
+                    'allow_email_login': Config.ALLOW_EMAIL_LOGIN,
+                    'allow_phone_login': Config.ALLOW_PHONE_LOGIN,
+                    'password_min_length': Config.PASSWORD_MIN_LENGTH,
+                    'verification_required': Config.REQUIRE_VERIFICATION_ON_LOGIN,
+                    'currency': Config.CURRENCY,
+                    'commission_percent': Config.COMMISSION_PERCENT,
+                    'vehicle_types': Config.VALID_VEHICLE_TYPES,
+                    'payment_methods': Config.VALID_PAYMENT_METHODS,
+                    'geocoding_provider': Config.GEOCODING_PROVIDER,
+                    'routing_provider': Config.ROUTING_PROVIDER,
+                    'country_code': Config.COUNTRY_CODE,
+                    'max_favorite_places': Config.MAX_FAVORITE_PLACES,
+                    'token_ttl_days': Config.TOKEN_TTL_DAYS,
+                    'sms_provider': Config.SMS_PROVIDER,
+                    'sms_configured': Config.HAS_SMS_PROVIDER,
+                    'email_configured': Config.HAS_EMAIL_PROVIDER,
+                    'show_verification_code': Config.EXPOSE_VERIFICATION_CODES,
+                }
+            }
+        ), 200
+
+    try:
+        init_pool()
+    except Exception:
+        logger.exception('No se pudo inicializar el pool de conexiones')
+
+    return app
+
+
+app = create_app()
+
+
+if __name__ == '__main__':
+    logging.getLogger(__name__).info('Iniciando Avit API en el puerto %s', Config.PORT)
+    app.run(host='0.0.0.0', port=Config.PORT, debug=False)
