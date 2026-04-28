@@ -1,0 +1,16 @@
+export const VENEZUELAN_BANKS = [
+  'Banco de Venezuela',
+  'Banesco',
+  'Mercantil',
+  'Provincial',
+  'Banco Nacional de Crédito',
+  'Banco del Tesoro',
+  'Banco Exterior',
+  'Banco Caroní',
+  'Banco Plaza',
+  'Banco Activo',
+  'Banco Bicentenario',
+  'Banco de la Fuerza Armada',
+  'Banco Sofitasa',
+  'Banco del Sur',
+]
