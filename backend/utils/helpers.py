@@ -197,3 +197,149 @@ def get_user_from_token(auth_header):
         db = getattr(g, 'db', None)
     if db is None:
         try:
+            db = get_db()
+            owns_connection = True
+        except Exception:
+            logger.exception('No se pudo obtener una conexión para validar el token')
+            return None
+    cursor = None
+    try:
+        cursor = db.cursor()
+        cursor.execute('SELECT * FROM users WHERE token = %s', (token,))
+        return cursor.fetchone()
+    except Exception:
+        logger.exception('Error al obtener el usuario desde el token')
+        return None
+    finally:
+        if cursor is not None:
+            try:
+                cursor.close()
+            except Exception:
+                logger.exception('Error cerrando el cursor de autenticación')
+        if owns_connection:
+            try:
+                db.close()
+            except Exception:
+                logger.exception('Error cerrando la conexión de autenticación')
+
+
+def require_auth(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        user = get_user_from_token(request.headers.get('Authorization'))
+        if not user:
+            return error_json('No autorizado', 401)
+        g.user = user
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
+def calculate_distance(lat1, lng1, lat2, lng2):
+    radius = 6371
+    try:
+        lat1, lng1, lat2, lng2 = map(float, [lat1, lng1, lat2, lng2])
+        lat1, lng1, lat2, lng2 = map(math.radians, [lat1, lng1, lat2, lng2])
+        dlat = lat2 - lat1
+        dlng = lng2 - lng1
+        a = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlng / 2) ** 2
+        c = 2 * math.asin(math.sqrt(a))
+        return radius * c
+    except (TypeError, ValueError):
+        logger.warning('No se pudo calcular la distancia entre las coordenadas recibidas')
+        return 0
+
+
+def mask_phone(value):
+    if not isinstance(value, str):
+        return '***'
+    digits = ''.join(character for character in value if character.isdigit())
+    if len(digits) < 4:
+        return '***'
+    return '***' + digits[-4:]
+
+
+def send_verification_code(phone_number, code):
+    try:
+        if Config.SMS_API_URL and Config.SMS_API_KEY:
+            message = Config.SMS_MESSAGE_TEMPLATE.replace('{code}', code)
+            payload = {
+                'to': phone_number,
+                'message': message,
+                'sender': Config.SMS_SENDER,
+                'from': Config.SMS_FROM or Config.SMS_SENDER,
+            }
+            headers = {
+                'Authorization': 'Bearer ' + Config.SMS_API_KEY,
+                'Content-Type': 'application/json',
+            }
+            response = requests.post(
+                Config.SMS_API_URL,
+                json=payload,
+                headers=headers,
+                timeout=Config.SMS_TIMEOUT_SECONDS,
+            )
+            response.raise_for_status()
+            logger.info('Código de verificación enviado a %s', mask_phone(phone_number))
+            return True
+        logger.info(
+            'No hay proveedor SMS configurado, código de verificación generado para %s',
+            mask_phone(phone_number),
+        )
+        if Config.EXPOSE_VERIFICATION_CODES:
+            logger.info('Código de verificación para %s: %s', mask_phone(phone_number), code)
+        return False
+    except Exception:
+        logger.exception('No se pudo enviar el código de verificación a %s', mask_phone(phone_number))
+        return False
+
+
+class RateLimiter:
+    def __init__(self, max_requests, window_seconds):
+        self.max_requests = max(1, int(max_requests))
+        self.window_seconds = max(1, int(window_seconds))
+        self._lock = threading.Lock()
+        self._entries = {}
+        self._checks = 0
+
+    def allow(self, key):
+        now = time.monotonic()
+        with self._lock:
+            self._checks += 1
+            if self._checks % 500 == 0:
+                self._purge(now)
+            entry = self._entries.get(key)
+            if entry is None or now >= entry[1]:
+                self._entries[key] = [1, now + self.window_seconds]
+                return True, 0
+            if entry[0] >= self.max_requests:
+                return False, max(1, int(entry[1] - now) + 1)
+            entry[0] += 1
+            return True, 0
+
+    def _purge(self, now):
+        expired = [key for key, entry in self._entries.items() if now >= entry[1]]
+        for key in expired:
+            self._entries.pop(key, None)
+
+
+def client_ip():
+    if Config.TRUST_PROXY:
+        forwarded = request.headers.get('X-Forwarded-For', '')
+        if forwarded:
+            candidate = forwarded.split(',')[0].strip()
+            if candidate:
+                return candidate
+    return request.remote_addr or 'desconocida'
+
+def create_notification(cursor, user_id, title, message, notification_type=None, related_id=None):
+    if not user_id:
+        return
+    try:
+        cursor.execute(
+            "INSERT INTO notifications (user_id, title, message, notification_type, related_id) "
+            "VALUES (%s, %s, %s, %s, %s)",
+            (user_id, title, message, notification_type, related_id),
+        )
+    except Exception:
+        logger.exception('No se pudo crear la notificación para el usuario %s', user_id)
