@@ -405,3 +405,126 @@ def complete_registration():
         cursor.close()
 
     return success_json(_auth_payload(user, None), 201)
+
+
+@auth_bp.route('/login', methods=['POST'])
+def login():
+    data = json_body(required=True)
+    kind, identifier = _login_identifier(data)
+    password = data.get('password')
+    if kind is None or not isinstance(password, str) or not password:
+        return error_json('Credenciales inválidas', 401)
+
+    cursor = g.db.cursor()
+    try:
+        user = _find_user(cursor, kind, identifier)
+        if user is None or not password_matches(user['password'], password):
+            logger.warning('Inicio de sesión fallido para %s', mask_phone(identifier))
+            return error_json('Credenciales inválidas', 401)
+        if kind == 'phone' and not user['is_verified']:
+            elapsed = _seconds_since_last_code(cursor, phone_number)
+            code = None
+            if elapsed is None or elapsed >= Config.RESEND_THROTTLE_SECONDS:
+                code = _create_verification_code(cursor, phone_number)
+                g.db.commit()
+            if code is not None:
+                send_verification_code(phone_number, code)
+            payload = {'verification_required': True}
+            if code is not None and Config.EXPOSE_VERIFICATION_CODES:
+                payload['dev_code'] = code
+            return error_json('not_verified', 403, data=payload)
+        if not password_is_hashed(user['password']):
+            cursor.execute(
+                'UPDATE users SET password = %s WHERE id = %s',
+                (generate_password_hash(password), user['id']),
+            )
+        token = user['token']
+        if not _usable_token(token):
+            token = generate_token()
+            cursor.execute('UPDATE users SET token = %s WHERE id = %s', (token, user['id']))
+            user['token'] = token
+        g.db.commit()
+        driver_profile = None
+        if user['is_driver']:
+            cursor.execute('SELECT * FROM drivers WHERE user_id = %s', (user['id'],))
+            driver_profile = cursor.fetchone()
+    finally:
+        cursor.close()
+
+    return success_json(_auth_payload(user, driver_profile), 200)
+
+
+@auth_bp.route('/logout', methods=['POST'])
+@require_auth
+def logout():
+    cursor = g.db.cursor()
+    try:
+        cursor.execute('UPDATE users SET token = NULL WHERE id = %s', (g.user['id'],))
+        g.db.commit()
+    finally:
+        cursor.close()
+    return success_json({'message': 'Sesión cerrada correctamente'}, 200)
+
+
+@auth_bp.route('/password-reset/request', methods=['POST'])
+def password_reset_request():
+    data = json_body(required=True)
+    kind, identifier = _login_identifier(data)
+    message = 'Si el número está registrado recibirás un código de verificación'
+    if kind is None:
+        return success_json({'message': message}, 200)
+    if kind == 'email':
+        message = 'Si el correo está registrado recibirás un código de verificación'
+    phone_number = identifier
+
+    code = None
+    cursor = g.db.cursor()
+    try:
+        user = _find_user(cursor, kind, identifier)
+        if user is not None and kind == 'phone':
+            elapsed = _seconds_since_last_code(cursor, phone_number)
+            if elapsed is None or elapsed >= Config.RESEND_THROTTLE_SECONDS:
+                code = _create_verification_code(cursor, phone_number)
+                g.db.commit()
+    finally:
+        cursor.close()
+
+    if code is not None:
+        send_verification_code(phone_number, code)
+    payload = {'message': message}
+    if code is not None and Config.EXPOSE_VERIFICATION_CODES:
+        payload['dev_code'] = code
+    return success_json(payload, 200)
+
+
+@auth_bp.route('/password-reset/confirm', methods=['POST'])
+def password_reset_confirm():
+    data = json_body(required=True)
+    kind, identifier = _login_identifier(data)
+    if kind is None:
+        raise ApiError('El número de teléfono es inválido', 400)
+    phone_number = identifier
+    password_error = validate_password(data.get('new_password'))
+    if password_error:
+        raise ApiError(password_error, 400)
+
+    cursor = g.db.cursor()
+    try:
+        user = _find_user(cursor, kind, identifier)
+        if user is None:
+            raise ApiError('Código inválido o expirado', 400)
+        if kind == 'email':
+            raise ApiError(
+                'La recuperación por correo requiere verificación por email; configura EMAIL_PROVIDER',
+                501,
+            )
+        _consume_code(cursor, phone_number, data.get('code'))
+        cursor.execute(
+            'UPDATE users SET password = %s, token = NULL, is_verified = 1 WHERE id = %s',
+            (generate_password_hash(data.get('new_password')), user['id']),
+        )
+        g.db.commit()
+    finally:
+        cursor.close()
+
+    return success_json({'message': 'Contraseña actualizada correctamente'}, 200)
