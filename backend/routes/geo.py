@@ -239,3 +239,127 @@ def _mapbox_results(data):
     results = []
     if not isinstance(data, dict):
         return results
+    for item in data.get('features') or []:
+        if not isinstance(item, dict):
+            continue
+        center = item.get('center') or []
+        try:
+            longitude = float(center[0])
+            latitude = float(center[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        description = (item.get('place_name') or item.get('text') or '').strip()
+        parts = [part.strip() for part in description.split(',') if part.strip()]
+        results.append(
+            {
+                'id': str(item.get('id') or ''),
+                'place_id': item.get('id'),
+                'description': description,
+                'main_text': (item.get('text') or (parts[0] if parts else description)).strip(),
+                'secondary_text': ', '.join(parts[1:]),
+                'lat': latitude,
+                'lng': longitude,
+            }
+        )
+    return results
+
+
+def _provider_search(query, latitude, longitude):
+    provider = Config.GEOCODING_PROVIDER
+    country = _country_code()
+
+    if provider == 'google':
+        params = {'query': query}
+        if country:
+            params['components'] = 'country:' + country
+        if latitude is not None and longitude is not None:
+            params['location'] = str(latitude) + ',' + str(longitude)
+            params['radius'] = str(int(Config.SEARCH_RADIUS_KM * 1000))
+        return _google_results(_request_google(params, 'places'))
+
+    if provider == 'mapbox':
+        params = {'limit': Config.GEO_RESULT_LIMIT}
+        if country:
+            params['country'] = country
+        if latitude is not None and longitude is not None:
+            params['proximity'] = str(longitude) + ',' + str(latitude)
+        from urllib.parse import quote
+
+        return _mapbox_results(_request_mapbox(quote(query, safe=''), params))
+
+    if provider == 'locationiq':
+        params = {
+            'q': query,
+            'format': 'json',
+            'addressdetails': 1,
+            'limit': Config.GEO_RESULT_LIMIT,
+        }
+        if country:
+            params['countrycodes'] = country
+        if latitude is not None and longitude is not None:
+            delta = 0.5
+            params['viewbox'] = (
+                str(longitude - delta) + ',' + str(latitude + delta) + ','
+                + str(longitude + delta) + ',' + str(latitude - delta)
+            )
+            params['bounded'] = 0
+        return _search_results(_request_locationiq('/search.php', params))
+
+    params = {
+        'q': query,
+        'format': 'jsonv2',
+        'addressdetails': 1,
+        'limit': Config.GEO_RESULT_LIMIT,
+    }
+    if country:
+        params['countrycodes'] = country
+    if latitude is not None and longitude is not None:
+        delta = 0.5
+        params['viewbox'] = (
+            str(longitude - delta) + ',' + str(latitude + delta) + ','
+            + str(longitude + delta) + ',' + str(latitude - delta)
+        )
+        params['bounded'] = 0
+    return _search_results(_request_nominatim('/search', params))
+
+
+def _provider_reverse(latitude, longitude):
+    provider = Config.GEOCODING_PROVIDER
+
+    if provider == 'google':
+        data = _request_google({'latlng': str(latitude) + ',' + str(longitude)})
+        if not isinstance(data, dict):
+            return None
+        for item in data.get('results') or []:
+            address = (item.get('formatted_address') or '').strip()
+            if address:
+                return address
+        return None
+
+    if provider == 'mapbox':
+        data = _request_mapbox(str(longitude) + ',' + str(latitude), {})
+        if not isinstance(data, dict):
+            return None
+        for item in data.get('features') or []:
+            address = (item.get('place_name') or '').strip()
+            if address:
+                return address
+        return None
+
+    if provider == 'locationiq':
+        data = _request_locationiq(
+            '/reverse.php',
+            {'lat': latitude, 'lon': longitude, 'format': 'json', 'zoom': 18},
+        )
+        if not isinstance(data, dict):
+            return None
+        return (data.get('display_name') or '').strip() or None
+
+    data = _request_nominatim(
+        '/reverse',
+        {'lat': latitude, 'lon': longitude, 'format': 'jsonv2', 'addressdetails': 1, 'zoom': 18},
+    )
+    if not isinstance(data, dict):
+        return None
+    return (data.get('display_name') or '').strip() or None
+
