@@ -448,3 +448,108 @@ def get_trip_route(trip_id):
         },
         200,
     )
+
+
+@trips_bp.route('/request', methods=['POST'])
+@require_auth
+def request_trip():
+    data = json_body(required=True)
+    required_fields = (
+        'origin_lat',
+        'origin_lng',
+        'dest_lat',
+        'dest_lng',
+        'origin_address',
+        'dest_address',
+    )
+    for field in required_fields:
+        if data.get(field) is None:
+            raise ApiError('Campo requerido: ' + field, 400)
+
+    origin_address = data.get('origin_address')
+    dest_address = data.get('dest_address')
+    if not isinstance(origin_address, str) or not origin_address.strip():
+        raise ApiError('La dirección de origen es inválida', 400)
+    if not isinstance(dest_address, str) or not dest_address.strip():
+        raise ApiError('La dirección de destino es inválida', 400)
+    if len(origin_address.strip()) > 500 or len(dest_address.strip()) > 500:
+        raise ApiError('Las direcciones no pueden superar los 500 caracteres', 400)
+
+    origin_lat = _coordinate(data.get('origin_lat'), 'Coordenada de origen')
+    origin_lng = _coordinate(data.get('origin_lng'), 'Coordenada de origen')
+    dest_lat = _coordinate(data.get('dest_lat'), 'Coordenada de destino')
+    dest_lng = _coordinate(data.get('dest_lng'), 'Coordenada de destino')
+    _validate_point(origin_lat, origin_lng, 'origen')
+    _validate_point(dest_lat, dest_lng, 'destino')
+    if origin_lat == dest_lat and origin_lng == dest_lng:
+        raise ApiError('El origen y el destino no pueden ser el mismo lugar', 400)
+
+    vehicle_type = data.get('vehicle_type') or 'economy'
+    if vehicle_type not in VALID_VEHICLE_TYPES:
+        raise ApiError('El tipo de vehículo es inválido', 400)
+    payment_method = data.get('payment_method') or 'cash'
+    if payment_method not in VALID_PAYMENT_METHODS:
+        raise ApiError('El método de pago es inválido', 400)
+
+    cursor = g.db.cursor()
+    try:
+        cursor.execute(
+            "SELECT id, status FROM trips WHERE passenger_id = %s "
+            "AND status NOT IN ('completed', 'cancelled') ORDER BY created_at DESC LIMIT 1",
+            (g.user['id'],),
+        )
+        existing_trip = cursor.fetchone()
+        if existing_trip is not None:
+            return error_json(
+                'Ya tienes un viaje activo. Completa o cancela el viaje actual antes de solicitar otro.',
+                409,
+                data={'trip_id': existing_trip['id'], 'status': existing_trip['status']},
+            )
+
+        route_info = route_service.calculate_route_sync(
+            origin_lat,
+            origin_lng,
+            dest_lat,
+            dest_lng,
+        )
+        price_info = route_service.estimate_price(
+            route_info['distance_km'],
+            route_info['duration_min'],
+            vehicle_type,
+        )
+        trip_id = generate_trip_id()
+        cursor.execute(
+            'INSERT INTO trips '
+            '(id, passenger_id, origin_lat, origin_lng, dest_lat, dest_lng, origin_address, '
+            'dest_address, vehicle_type, payment_method, estimated_price, estimated_distance, '
+            "estimated_duration, status) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'searching')",
+            (
+                trip_id,
+                g.user['id'],
+                origin_lat,
+                origin_lng,
+                dest_lat,
+                dest_lng,
+                origin_address.strip(),
+                dest_address.strip(),
+                vehicle_type,
+                payment_method,
+                price_info['total'],
+                route_info['distance_km'],
+                int(round(route_info['duration_min'])),
+            ),
+        )
+        g.db.commit()
+    finally:
+        cursor.close()
+
+    return success_json(
+        {
+            'trip_id': trip_id,
+            'status': 'searching',
+            'estimated_price': price_info['total'],
+            'estimated_distance': route_info['distance_km'],
+            'estimated_duration': int(round(route_info['duration_min'])),
+        },
+        201,
+    )
