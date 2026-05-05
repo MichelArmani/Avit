@@ -363,3 +363,71 @@ def _provider_reverse(latitude, longitude):
         return None
     return (data.get('display_name') or '').strip() or None
 
+
+
+@geo_bp.route('/config', methods=['GET'])
+def geo_config():
+    """Información pública del proveedor activo (sin claves)."""
+    return success_json(
+        {
+            'provider': Config.GEOCODING_PROVIDER,
+            'country': _country_code(),
+            'limit': Config.GEO_RESULT_LIMIT,
+            'default_center': {'lat': Config.GEO_DEFAULT_LAT, 'lng': Config.GEO_DEFAULT_LNG},
+        },
+        200,
+    )
+
+
+@geo_bp.route('/search', methods=['GET'])
+def search_places():
+    query = (request.args.get('q') or '').strip()
+    if len(query) < 2:
+        raise ApiError('El término de búsqueda es demasiado corto', 400)
+
+    latitude = None
+    longitude = None
+    lat_arg = request.args.get('lat')
+    lng_arg = request.args.get('lng')
+    if lat_arg is not None and lng_arg is not None:
+        latitude = _number(lat_arg, 'Latitud')
+        longitude = _number(lng_arg, 'Longitud')
+        if not -90 <= latitude <= 90:
+            raise ApiError('La latitud debe estar entre -90 y 90', 400)
+        if not -180 <= longitude <= 180:
+            raise ApiError('La longitud debe estar entre -180 y 180', 400)
+
+    cache_key = (
+        'search|' + Config.GEOCODING_PROVIDER + '|' + query.casefold() + '|'
+        + (str(round(latitude, 3)) if latitude is not None else 'na') + '|'
+        + (str(round(longitude, 3)) if longitude is not None else 'na')
+    )
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return success_json({'results': cached}, 200)
+
+    results = _provider_search(query, latitude, longitude)
+    _cache_set(cache_key, results)
+    return success_json({'results': results}, 200)
+
+
+@geo_bp.route('/reverse', methods=['GET'])
+def reverse_geocode():
+    latitude = _number(request.args.get('lat'), 'Latitud')
+    longitude = _number(request.args.get('lng'), 'Longitud')
+    if not -90 <= latitude <= 90:
+        raise ApiError('La latitud debe estar entre -90 y 90', 400)
+    if not -180 <= longitude <= 180:
+        raise ApiError('La longitud debe estar entre -180 y 180', 400)
+
+    cache_key = 'reverse|' + Config.GEOCODING_PROVIDER + '|' + format(latitude, '.5f') + '|' + format(longitude, '.5f')
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return success_json(cached, 200)
+
+    address = _provider_reverse(latitude, longitude)
+    if not address:
+        raise ApiError('Dirección no encontrada', 404)
+    payload = {'address': address, 'lat': latitude, 'lng': longitude}
+    _cache_set(cache_key, payload)
+    return success_json(payload, 200)
