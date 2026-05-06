@@ -1,0 +1,315 @@
+'use client'
+
+import 'leaflet/dist/leaflet.css'
+import 'maplibre-gl/dist/maplibre-gl.css'
+
+import { Loader2, LocateFixed } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+import { MAP_PROVIDER, MAP_STYLE_URL, MAP_TILES_URL, DEFAULT_CENTER } from '@/lib/config'
+import { appConfig } from '@/config/app.config'
+import type { GeoPoint } from '@/lib/types'
+import { cn } from '@/lib/utils'
+
+interface MapViewProps {
+  origin?: GeoPoint | null
+  destination?: GeoPoint | null
+  driverLocation?: GeoPoint | null
+  currentLocation?: GeoPoint | null
+  nearbyDrivers?: GeoPoint[]
+  route?: number[][] | null
+  isPicking?: boolean
+  onPick?: (point: GeoPoint) => void
+  follow?: GeoPoint | null
+  onLocate?: () => void
+  locating?: boolean
+  className?: string
+  paddingBottom?: number
+  showRoute?: boolean
+  attributionClassName?: string
+}
+
+const ROUTE_COLOR = '#C8F76C'
+
+const MARKER_HTML: Record<string, string> = {
+  pickup: `<div style="transform: translateY(-2px);"><svg width="34" height="42" viewBox="0 0 34 42" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M17 41C17 41 32 26.5 32 15.8C32 7.6 25.3 1 17 1C8.7 1 2 7.6 2 15.8C2 26.5 17 41 17 41Z" fill="#C8F76C" stroke="#060907" stroke-width="2.5"/><circle cx="17" cy="15.5" r="5.2" fill="#060907"/></svg></div>`,
+  dropoff: `<div style="transform: translateY(-2px);"><svg width="34" height="42" viewBox="0 0 34 42" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M17 41C17 41 32 26.5 32 15.8C32 7.6 25.3 1 17 1C8.7 1 2 7.6 2 15.8C2 26.5 17 41 17 41Z" fill="#0F1612" stroke="#C8F76C" stroke-width="2.5"/><rect x="11" y="10" width="12" height="12" rx="3.5" fill="#C8F76C"/></svg></div>`,
+  user: `<div style="position: relative; width: 44px; height: 44px;"><div style="position:absolute; inset:0; border-radius:999px; background: radial-gradient(circle, rgba(108,190,255,0.28) 0%, rgba(108,190,255,0) 68%);"></div><div style="position:absolute; left:50%; top:50%; width:18px; height:18px; margin:-9px 0 0 -9px; border-radius:999px; background:#6CBEFF; border:3px solid #F3F7F1; box-shadow:0 4px 14px rgba(0,0,0,0.45);"></div></div>`,
+  driver: `<div style="position:relative; width:52px; height:52px;"><div style="position:absolute; inset:-4px; border-radius:18px; border:1px solid rgba(200,247,108,0.35); animation: avit-pulse 2.8s ease-out infinite;"></div><div style="position:absolute; inset:0; border-radius:16px; background:#0F1612; border:1.5px solid rgba(200,247,108,0.55); box-shadow:0 8px 22px rgba(0,0,0,0.55); display:flex; align-items:center; justify-content:center;"><img src="/images/marker/car_top_96.png" alt="" width="38" height="30" style="object-fit:contain;"/></div></div>`,
+  nearby: `<div style="width:26px; height:26px; border-radius:999px; background:rgba(15,22,18,0.92); border:1px solid rgba(200,247,108,0.45); display:flex; align-items:center; justify-content:center; box-shadow:0 4px 12px rgba(0,0,0,0.4);"><img src="/images/marker/car_top_48.png" alt="" width="17" height="13" style="object-fit:contain;"/></div>`,
+}
+
+interface UnifiedMap {
+  setCenter(lat: number, lng: number, zoom?: number): void
+  fit(points: GeoPoint[], paddingBottom: number): void
+  setMarker(key: string, point: GeoPoint | null, anchor: 'center' | 'bottom'): void
+  setNearby(points: GeoPoint[]): void
+  setRoute(coordinates: [number, number][]): void
+  resize(): void
+  destroy(): void
+}
+
+async function createMap(
+  container: HTMLElement,
+  initial: GeoPoint,
+  onClick: (point: GeoPoint) => void,
+): Promise<UnifiedMap> {
+  if (MAP_PROVIDER === 'google') return createGoogleMap(container, initial, onClick)
+  if (MAP_PROVIDER === 'maplibre') return createMapLibreMap(container, initial, onClick)
+  return createLeafletMap(container, initial, onClick)
+}
+
+function buildMarkerElement(html: string): HTMLElement {
+  const element = document.createElement('div')
+  element.className = 'map-pin'
+  element.style.pointerEvents = 'none'
+  element.innerHTML = html
+  return element
+}
+
+async function createLeafletMap(
+  container: HTMLElement,
+  initial: GeoPoint,
+  onClick: (point: GeoPoint) => void,
+): Promise<UnifiedMap> {
+  const L = await import('leaflet')
+  const map = L.map(container, {
+    center: [initial.lat, initial.lng],
+    zoom: appConfig.map.defaultZoom,
+    minZoom: appConfig.map.minZoom,
+    maxZoom: appConfig.map.maxZoom,
+    zoomControl: false,
+    attributionControl: false,
+    preferCanvas: true,
+  })
+  L.tileLayer(MAP_TILES_URL, {
+    maxZoom: appConfig.map.maxZoom,
+    attribution: appConfig.map.tileAttribution,
+    crossOrigin: true,
+  }).addTo(map)
+
+  const markers: Record<string, import('leaflet').Marker> = {}
+  let nearby: import('leaflet').Marker[] = []
+  let routeLine: import('leaflet').Polyline | null = null
+
+  map.on('click', (event) => onClick({ lat: event.latlng.lat, lng: event.latlng.lng }))
+
+  const toIcon = (key: string, anchor: 'center' | 'bottom') =>
+    L.divIcon({
+      html: MARKER_HTML[key],
+      className: '',
+      iconSize: [44, 44],
+      iconAnchor: anchor === 'bottom' ? [22, 42] : [22, 22],
+    })
+
+  return {
+    setCenter(lat, lng, zoom) {
+      map.setView([lat, lng], zoom ?? map.getZoom(), { animate: true })
+    },
+    fit(points, paddingBottom) {
+      if (points.length === 0) return
+      if (points.length === 1) {
+        map.setView([points[0].lat, points[0].lng], 15, { animate: true })
+        return
+      }
+      const bounds = L.latLngBounds(points.map((point) => [point.lat, point.lng] as [number, number]))
+      map.fitBounds(bounds, {
+        paddingTopLeft: [44, 90],
+        paddingBottomRight: [44, paddingBottom],
+        maxZoom: 16,
+        animate: true,
+      })
+    },
+    setMarker(key, point, anchor) {
+      const html = MARKER_HTML[key]
+      if (!point || !html) {
+        markers[key]?.remove()
+        delete markers[key]
+        return
+      }
+      if (markers[key]) {
+        markers[key].setLatLng([point.lat, point.lng])
+        return
+      }
+      markers[key] = L.marker([point.lat, point.lng], { icon: toIcon(key, anchor), interactive: false }).addTo(map)
+    },
+    setNearby(points) {
+      nearby.forEach((marker) => marker.remove())
+      nearby = points.slice(0, appConfig.map.showNearbyDrivers).map((point) =>
+        L.marker([point.lat, point.lng], { icon: toIcon('nearby', 'center'), interactive: false }).addTo(map),
+      )
+    },
+    setRoute(coordinates) {
+      if (routeLine) {
+        routeLine.remove()
+        routeLine = null
+      }
+      if (coordinates.length < 2) return
+      routeLine = L.polyline(
+        coordinates.map(([lng, lat]) => [lat, lng] as [number, number]),
+        { color: ROUTE_COLOR, weight: 5, opacity: 0.95, lineJoin: 'round', lineCap: 'round' },
+      ).addTo(map)
+    },
+    resize() {
+      map.invalidateSize()
+    },
+    destroy() {
+      Object.values(markers).forEach((marker) => marker.remove())
+      nearby.forEach((marker) => marker.remove())
+      routeLine?.remove()
+      map.remove()
+    },
+  }
+}
+
+async function createMapLibreMap(
+  container: HTMLElement,
+  initial: GeoPoint,
+  onClick: (point: GeoPoint) => void,
+): Promise<UnifiedMap> {
+  const maplibre = await import('maplibre-gl')
+  const rasterStyle: import('maplibre-gl').StyleSpecification = {
+    version: 8,
+    sources: {
+      osm: {
+        type: 'raster',
+        tiles: [MAP_TILES_URL],
+        tileSize: 256,
+        attribution: appConfig.map.tileAttribution,
+        maxzoom: appConfig.map.maxZoom,
+      },
+    },
+    layers: [
+      {
+        id: 'osm',
+        type: 'raster',
+        source: 'osm',
+        paint: {
+          'raster-brightness-max': 0.58,
+          'raster-brightness-min': 0.02,
+          'raster-saturation': -0.55,
+          'raster-contrast': -0.04,
+        },
+      },
+    ],
+  }
+
+  const map = new maplibre.Map({
+    container,
+    style: MAP_STYLE_URL || rasterStyle,
+    center: [initial.lng, initial.lat],
+    zoom: appConfig.map.defaultZoom,
+    minZoom: appConfig.map.minZoom,
+    maxZoom: appConfig.map.maxZoom,
+    bearing: 0,
+    pitch: 0,
+    attributionControl: false,
+    dragRotate: false,
+    pitchWithRotate: false,
+    touchPitch: false,
+  })
+
+  let ready = false
+  const pending: Array<() => void> = []
+  const run = (fn: () => void) => (ready ? fn() : pending.push(fn))
+
+  map.on('load', () => {
+    ready = true
+    pending.splice(0).forEach((fn) => fn())
+  })
+  map.on('click', (event) => onClick({ lat: event.lngLat.lat, lng: event.lngLat.lng }))
+
+  const markers: Record<string, import('maplibre-gl').Marker> = {}
+  let nearby: import('maplibre-gl').Marker[] = []
+  let routeSignature = ''
+
+  return {
+    setCenter(lat, lng, zoom) {
+      map.easeTo({ center: [lng, lat], zoom: zoom ?? map.getZoom(), duration: 900 })
+    },
+    fit(points, paddingBottom) {
+      if (points.length === 0) return
+      if (points.length === 1) {
+        map.easeTo({ center: [points[0].lng, points[0].lat], zoom: 15, duration: 700 })
+        return
+      }
+      let minLat = points[0].lat
+      let maxLat = points[0].lat
+      let minLng = points[0].lng
+      let maxLng = points[0].lng
+      points.forEach((point) => {
+        minLat = Math.min(minLat, point.lat)
+        maxLat = Math.max(maxLat, point.lat)
+        minLng = Math.min(minLng, point.lng)
+        maxLng = Math.max(maxLng, point.lng)
+      })
+      map.fitBounds(
+        [
+          [minLng, minLat],
+          [maxLng, maxLat],
+        ],
+        { padding: { top: 90, bottom: paddingBottom, left: 44, right: 44 }, duration: 750, maxZoom: 16 },
+      )
+    },
+    setMarker(key, point, anchor) {
+      const html = MARKER_HTML[key]
+      if (!point || !html) {
+        markers[key]?.remove()
+        delete markers[key]
+        return
+      }
+      if (markers[key]) {
+        markers[key].setLngLat([point.lng, point.lat])
+        return
+      }
+      markers[key] = new maplibre.Marker({ element: buildMarkerElement(html), anchor })
+        .setLngLat([point.lng, point.lat])
+        .addTo(map)
+    },
+    setNearby(points) {
+      nearby.forEach((marker) => marker.remove())
+      nearby = points.slice(0, appConfig.map.showNearbyDrivers).map((point) =>
+        new maplibre.Marker({ element: buildMarkerElement(MARKER_HTML.nearby), anchor: 'center' })
+          .setLngLat([point.lng, point.lat])
+          .addTo(map),
+      )
+    },
+    setRoute(coordinates) {
+      const signature = coordinates.length ? `${coordinates.length}:${coordinates[0]?.join(',')}` : 'none'
+      if (signature === routeSignature) return
+      routeSignature = signature
+      run(() => {
+        if (map.getLayer('route-line')) map.removeLayer('route-line')
+        if (map.getLayer('route-glow')) map.removeLayer('route-glow')
+        if (map.getSource('route')) map.removeSource('route')
+        if (coordinates.length < 2) return
+        map.addSource('route', {
+          type: 'geojson',
+          data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates } },
+        })
+        map.addLayer({
+          id: 'route-glow',
+          type: 'line',
+          source: 'route',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: { 'line-color': ROUTE_COLOR, 'line-width': 13, 'line-opacity': 0.16, 'line-blur': 9 },
+        })
+        map.addLayer({
+          id: 'route-line',
+          type: 'line',
+          source: 'route',
+          layout: { 'line-join': 'round', 'line-cap': 'round' },
+          paint: { 'line-color': ROUTE_COLOR, 'line-width': 5, 'line-opacity': 0.95 },
+        })
+      })
+    },
+    resize() {
+      map.resize()
+    },
+    destroy() {
+      Object.values(markers).forEach((marker) => marker.remove())
+      nearby.forEach((marker) => marker.remove())
+      map.remove()
+    },
+  }
+}
