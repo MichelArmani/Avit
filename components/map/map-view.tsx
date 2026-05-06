@@ -313,3 +313,149 @@ async function createMapLibreMap(
     },
   }
 }
+
+let googleLoader: Promise<typeof google> | null = null
+
+function loadGoogleMaps(apiKey: string): Promise<typeof google> {
+  if (typeof window === 'undefined') return Promise.reject(new Error('Sin ventana'))
+  const existing = (window as unknown as { google?: typeof google }).google
+  if (existing?.maps) return Promise.resolve(existing)
+  if (googleLoader) return googleLoader
+  googleLoader = new Promise((resolve, reject) => {
+    const script = document.createElement('script')
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&libraries=places&language=${appConfig.map.language}&region=${appConfig.map.region}&loading=async`
+    script.async = true
+    script.defer = true
+    script.onload = () => {
+      const loaded = (window as unknown as { google?: typeof google }).google
+      if (loaded?.maps) resolve(loaded)
+      else reject(new Error('Google Maps no se inicializó'))
+    }
+    script.onerror = () => reject(new Error('No se pudo cargar Google Maps'))
+    document.head.appendChild(script)
+  })
+  return googleLoader
+}
+
+async function createGoogleMap(
+  container: HTMLElement,
+  initial: GeoPoint,
+  onClick: (point: GeoPoint) => void,
+): Promise<UnifiedMap> {
+  const apiKey = appConfig.apiKeys.googleMaps
+  if (!apiKey) throw new Error('Falta apiKeys.googleMaps')
+  const googleMaps = await loadGoogleMaps(apiKey)
+
+  const map = new googleMaps.maps.Map(container, {
+    center: { lat: initial.lat, lng: initial.lng },
+    zoom: appConfig.map.defaultZoom,
+    minZoom: appConfig.map.minZoom,
+    maxZoom: appConfig.map.maxZoom,
+    disableDefaultUI: true,
+    gestureHandling: 'greedy',
+    clickableIcons: false,
+    backgroundColor: '#0A0F0C',
+    styles: appConfig.map.darkMode ? GOOGLE_DARK_STYLE : undefined,
+    // La restricción por país solo existe en la versión web de la API de Google.
+    ...(appConfig.map.countryRestriction
+      ? ({ restriction: { country: appConfig.map.countryRestriction } } as unknown as google.maps.MapOptions)
+      : {}),
+  })
+
+  const markers: Record<string, google.maps.Marker> = {}
+  const nearby: google.maps.Marker[] = []
+  let routeLine: google.maps.Polyline | null = null
+
+  map.addListener('click', (event: google.maps.MapMouseEvent) => {
+    const position = event.latLng
+    if (position) onClick({ lat: position.lat(), lng: position.lng() })
+  })
+
+  const buildIcon = (key: string) => {
+    const markup = MARKER_HTML[key] ?? ''
+    return {
+      url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44">${markup.replace(/<div[^>]*>|<\/div>/g, '')}</svg>`,
+      )}`,
+      scaledSize: new googleMaps.maps.Size(44, 44),
+      anchor: new googleMaps.maps.Point(22, key === 'user' || key === 'nearby' ? 22 : 42),
+    }
+  }
+
+  return {
+    setCenter(lat, lng, zoom) {
+      map.setCenter({ lat, lng })
+      if (zoom) map.setZoom(zoom)
+    },
+    fit(points, paddingBottom) {
+      if (points.length === 0) return
+      if (points.length === 1) {
+        map.setCenter(points[0])
+        map.setZoom(15)
+        return
+      }
+      const bounds = new googleMaps.maps.LatLngBounds()
+      points.forEach((point) => bounds.extend(point))
+      map.fitBounds(bounds, { top: 90, bottom: paddingBottom, left: 44, right: 44 })
+      googleMaps.maps.event.addListenerOnce(map, 'idle', () => {
+        const current = map.getZoom()
+        if (current && current > 16) map.setZoom(16)
+      })
+    },
+    setMarker(key, point) {
+      if (!point) {
+        markers[key]?.setMap(null)
+        delete markers[key]
+        return
+      }
+      if (markers[key]) {
+        markers[key].setPosition(point)
+        return
+      }
+      markers[key] = new googleMaps.maps.Marker({
+        map,
+        position: point,
+        icon: buildIcon(key),
+        clickable: false,
+        zIndex: key === 'driver' ? 5 : 4,
+      })
+    },
+    setNearby(points) {
+      nearby.splice(0).forEach((marker) => marker.setMap(null))
+      points.slice(0, appConfig.map.showNearbyDrivers).forEach((point) => {
+        nearby.push(new googleMaps.maps.Marker({ map, position: point, icon: buildIcon('nearby'), clickable: false }))
+      })
+    },
+    setRoute(coordinates) {
+      routeLine?.setMap(null)
+      routeLine = null
+      if (coordinates.length < 2) return
+      routeLine = new googleMaps.maps.Polyline({
+        map,
+        path: coordinates.map(([lng, lat]) => ({ lat, lng })),
+        strokeColor: ROUTE_COLOR,
+        strokeOpacity: 0.95,
+        strokeWeight: 5,
+      })
+    },
+    resize() {
+      googleMaps.maps.event.trigger(map, 'resize')
+    },
+    destroy() {
+      Object.values(markers).forEach((marker) => marker.setMap(null))
+      nearby.forEach((marker) => marker.setMap(null))
+      routeLine?.setMap(null)
+    },
+  }
+}
+
+const GOOGLE_DARK_STYLE = [
+  { elementType: 'geometry', stylers: [{ color: '#0A0F0C' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#7C8A80' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#060907' }] },
+  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#1A241D' }] },
+  { featureType: 'road', elementType: 'geometry.stroke', stylers: [{ color: '#0F1612' }] },
+  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#0B1A20' }] },
+  { featureType: 'poi', elementType: 'geometry', stylers: [{ color: '#111A14' }] },
+  { featureType: 'transit', elementType: 'geometry', stylers: [{ color: '#121B15' }] },
+]
