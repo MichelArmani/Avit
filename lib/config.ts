@@ -25,3 +25,17 @@ export const REQUEST_TIMEOUT_MS = appConfig.api.timeoutMs
 export const LOCATION_TIMEOUT_MS = 15000
 
 export const SEARCH_DEBOUNCE_MS = 450
+
+export const AVAILABLE_TRIPS_POLL_INTERVAL_MS = appConfig.trips.availableTripsPollIntervalMs
+
+export const TRIP_POLL_INTERVAL_MS = appConfig.trips.pollIntervalMs
+
+export const DRIVER_LOCATION_INTERVAL_MS = appConfig.trips.driverLocationIntervalMs
+
+export const NOTIFICATIONS_POLL_INTERVAL_MS = appConfig.trips.notificationsPollIntervalMs
+
+export const TRIP_REQUEST_WINDOW_SECONDS = appConfig.trips.requestWindowSeconds
+
+export const MAX_FAVORITE_PLACES = appConfig.trips.maxFavoritePlaces
+
+export const PLATFORM_COMMISSION = platformCommissionRate
