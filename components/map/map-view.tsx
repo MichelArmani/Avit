@@ -459,3 +459,225 @@ const GOOGLE_DARK_STYLE = [
   { featureType: 'poi', elementType: 'geometry', stylers: [{ color: '#111A14' }] },
   { featureType: 'transit', elementType: 'geometry', stylers: [{ color: '#121B15' }] },
 ]
+
+export function MapView({
+  origin,
+  destination,
+  driverLocation,
+  currentLocation,
+  nearbyDrivers,
+  route,
+  isPicking = false,
+  onPick,
+  follow,
+  onLocate,
+  locating = false,
+  className,
+  paddingBottom = appConfig.map.paddingBottomPx,
+  showRoute = true,
+  attributionClassName = 'bottom-8 left-3',
+}: MapViewProps) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const mapRef = useRef<UnifiedMap | null>(null)
+  const readyRef = useRef(false)
+  const boundsSignature = useRef('')
+  const [ready, setReady] = useState(false)
+  const [bootFailed, setBootFailed] = useState(false)
+
+  const propsRef = useRef({
+    origin,
+    destination,
+    currentLocation,
+    follow,
+    paddingBottom,
+    isPicking,
+    onPick,
+    route,
+    showRoute,
+  })
+  propsRef.current = { origin, destination, currentLocation, follow, paddingBottom, isPicking, onPick, route, showRoute }
+
+  const syncMarkers = useCallback(() => {
+    const map = mapRef.current
+    if (!map) return
+    map.setMarker('user', appConfig.map.showUserLocation ? currentLocation ?? null : null, 'center')
+    map.setMarker('pickup', origin ?? null, 'bottom')
+    map.setMarker('dropoff', destination ?? null, 'bottom')
+    map.setMarker('driver', driverLocation ?? null, 'center')
+    map.setNearby(nearbyDrivers ?? [])
+  }, [currentLocation, destination, driverLocation, nearbyDrivers, origin])
+
+  const syncRoute = useCallback(() => {
+    const map = mapRef.current
+    if (!map) return
+    const coordinates =
+      propsRef.current.showRoute && Array.isArray(propsRef.current.route)
+        ? propsRef.current.route.map(([lat, lng]) => [lng, lat] as [number, number])
+        : []
+    map.setRoute(coordinates)
+  }, [])
+
+  const fitCamera = useCallback(() => {
+    const map = mapRef.current
+    if (!map) return
+    const {
+      origin: start,
+      destination: end,
+      currentLocation: current,
+      follow: followed,
+      paddingBottom: padding,
+      route: geometry,
+    } = propsRef.current
+    if (followed) return
+    const points: GeoPoint[] = []
+    if (Array.isArray(geometry) && geometry.length > 0) {
+      geometry.forEach(([lat, lng]) => {
+        if (Number.isFinite(lat) && Number.isFinite(lng)) points.push({ lat, lng })
+      })
+    }
+    if (start) points.push(start)
+    if (end) points.push(end)
+    if (current && points.length === 0) points.push(current)
+    if (points.length === 0) return
+
+    const signature = points
+      .map((point) => `${point.lat.toFixed(4)},${point.lng.toFixed(4)}`)
+      .sort()
+      .join('|')
+    if (boundsSignature.current === signature) return
+    boundsSignature.current = signature
+    map.fit(points, padding)
+  }, [])
+
+  const syncRef = useRef({ syncMarkers, syncRoute, fitCamera })
+  useEffect(() => {
+    syncRef.current = { syncMarkers, syncRoute, fitCamera }
+  }, [syncMarkers, syncRoute, fitCamera])
+
+  useEffect(() => {
+    let disposed = false
+    let resizeObserver: ResizeObserver | null = null
+
+    const boot = async () => {
+      if (!containerRef.current) return
+      try {
+        const initial = propsRef.current.currentLocation ?? propsRef.current.follow ?? DEFAULT_CENTER
+        const map = await createMap(containerRef.current, initial, (point) => {
+          if (propsRef.current.isPicking) propsRef.current.onPick?.(point)
+        })
+        if (disposed) {
+          map.destroy()
+          return
+        }
+        mapRef.current = map
+        readyRef.current = true
+        setReady(true)
+        syncRef.current.syncMarkers()
+        syncRef.current.syncRoute()
+        syncRef.current.fitCamera()
+        resizeObserver = new ResizeObserver(() => {
+          if (!disposed) map.resize()
+        })
+        resizeObserver.observe(containerRef.current)
+      } catch {
+        if (!disposed) setBootFailed(true)
+      }
+    }
+
+    void boot()
+
+    return () => {
+      disposed = true
+      resizeObserver?.disconnect()
+      mapRef.current?.destroy()
+      mapRef.current = null
+      readyRef.current = false
+      setReady(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!ready) return
+    syncMarkers()
+  }, [ready, syncMarkers])
+
+  useEffect(() => {
+    if (!ready) return
+    syncRoute()
+    fitCamera()
+  }, [ready, syncRoute, fitCamera, origin, destination, currentLocation])
+
+  useEffect(() => {
+    if (!ready || !follow || !appConfig.map.followDriver) return
+    mapRef.current?.setCenter(follow.lat, follow.lng, 16)
+  }, [follow, ready])
+
+  return (
+    <div className={cn('map-shell', className)}>
+      <div ref={containerRef} className="absolute inset-0" />
+      {!ready && !bootFailed ? (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#0A0F0C]">
+          <div className="flex flex-col items-center gap-2">
+            <Loader2 className="h-5 w-5 animate-spin text-brand/80" />
+            <p className="text-[11px] text-muted-foreground">Cargando mapa</p>
+          </div>
+        </div>
+      ) : null}
+      {bootFailed ? (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#0A0F0C] px-8 text-center">
+          <p className="text-sm font-medium text-foreground">El mapa no está disponible</p>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Revisa tu conexión. Puedes seguir usando direcciones y el viaje.
+          </p>
+        </div>
+      ) : null}
+      {isPicking ? (
+        <div className="pointer-events-none absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded-full border border-brand/25 bg-background/90 px-3.5 py-1.5 text-[11px] font-medium text-brand shadow-lg backdrop-blur">
+          Toca el mapa para fijar el punto
+        </div>
+      ) : null}
+      <div
+        className={cn(
+          'absolute z-[6] flex items-center gap-1 rounded-md bg-black/35 px-1.5 py-0.5 text-[8.5px] leading-none text-white/60 backdrop-blur-sm',
+          attributionClassName,
+        )}
+      >
+        {MAP_PROVIDER === 'google' ? (
+          <>
+            <a
+              href="https://www.google.com/intl/es/about/attribution/"
+              target="_blank"
+              rel="noreferrer"
+              className="hover:text-white/90"
+            >
+              Google
+            </a>
+            <span>·</span>
+          </>
+        ) : null}
+        {MAP_STYLE_URL.includes('maptiler') || MAP_TILES_URL.includes('maptiler') ? (
+          <>
+            <a href="https://www.maptiler.com/copyright/" target="_blank" rel="noreferrer" className="hover:text-white/90">
+              © MapTiler
+            </a>
+            <span>·</span>
+          </>
+        ) : null}
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="hover:text-white/90">
+          © OpenStreetMap
+        </a>
+      </div>
+      {onLocate ? (
+        <button
+          type="button"
+          onClick={onLocate}
+          aria-label="Centrar en mi ubicación"
+          className="pressable absolute right-4 z-10 flex h-11 w-11 items-center justify-center rounded-full border border-white/[0.08] bg-[#0F1612]/95 text-foreground shadow-lg backdrop-blur transition-colors hover:bg-secondary"
+          style={{ bottom: 48 }}
+        >
+          {locating ? <Loader2 className="h-[18px] w-[18px] animate-spin" /> : <LocateFixed className="h-[18px] w-[18px]" />}
+        </button>
+      ) : null}
+    </div>
+  )
+}
