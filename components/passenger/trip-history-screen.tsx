@@ -116,3 +116,89 @@ export function TripHistoryScreen({ onBook }: { onBook?: () => void }) {
           </button>
         ))}
       </div>
+
+      <div className="flex-1 px-5 pb-6">
+        {loading ? (
+          <div className="space-y-2.5">
+            {[0, 1, 2, 3].map((index) => (
+              <Skeleton key={index} className="h-[112px] rounded-2xl" />
+            ))}
+          </div>
+        ) : error ? (
+          <div className="rounded-2xl border border-destructive/25 bg-destructive/[0.08] px-4 py-4 text-center">
+            <p className="text-[13px] font-medium text-destructive">No pudimos cargar tu actividad</p>
+            <p className="mt-1 text-[11.5px] text-muted-foreground">{error}</p>
+            <ActionButton size="sm" variant="outline" className="mt-3" onClick={() => setRefreshKey((key) => key + 1)}>
+              Reintentar
+            </ActionButton>
+          </div>
+        ) : trips.length === 0 ? (
+          <EmptyState
+            icon={Clock3}
+            title={filter === 'all' ? 'Aún no tienes viajes' : 'Sin viajes en este filtro'}
+            description={filter === 'all' ? 'Cuando completes tu primer viaje aparecerá aquí.' : 'Prueba con otro filtro para ver más actividad.'}
+            action={
+              filter === 'all' && onBook ? (
+                <ActionButton size="md" onClick={onBook}>
+                  Pedir un viaje
+                </ActionButton>
+              ) : undefined
+            }
+          />
+        ) : (
+          <div className="space-y-2.5">
+            {trips.map((trip, index) => {
+              const completed = trip.status === 'completed'
+              const cancelled = trip.status === 'cancelled'
+              return (
+                <motion.div
+                  key={trip.trip_id}
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ delay: Math.min(index * 0.03, 0.2), duration: 0.3 }}
+                  className="rounded-2xl border border-white/[0.06] bg-card px-4 py-3.5"
+                >
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                      <Clock3 className="h-3 w-3" />
+                      {formatDate(trip.created_at)}
+                      <span className="text-white/15">·</span>
+                      {formatTime(trip.created_at)}
+                    </div>
+                    <Pill tone={completed ? 'success' : cancelled ? 'danger' : 'warning'}>
+                      {completed ? <CheckCircle2 className="h-3 w-3" /> : cancelled ? <XCircle className="h-3 w-3" /> : <Clock3 className="h-3 w-3" />}
+                      {completed ? 'Completado' : cancelled ? 'Cancelado' : 'En curso'}
+                    </Pill>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2.5">
+                      <span className="h-2 w-2 rounded-full bg-brand" />
+                      <p className="truncate text-[12.5px] text-foreground">{trip.origin_address}</p>
+                    </div>
+                    <div className="flex items-center gap-2.5">
+                      <MapPin className="h-3.5 w-3.5 shrink-0 text-brand" />
+                      <p className="truncate text-[12.5px] font-medium text-foreground">{trip.destination_address}</p>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-between border-t border-white/[0.05] pt-2.5">
+                    <p className="truncate text-[11px] text-muted-foreground">
+                      {trip.driver?.name ? `Conductor: ${trip.driver.name}` : shortAddress(trip.destination_address)}
+                    </p>
+                    <p className="tabular text-[14px] font-semibold text-foreground">{money(trip.total_price)}</p>
+                  </div>
+                </motion.div>
+              )
+            })}
+            {trips.length >= PAGE_SIZE ? (
+              <ActionButton variant="outline" fullWidth loading={loadingMore} onClick={() => void loadMore()}>
+                Cargar más
+              </ActionButton>
+            ) : null}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
