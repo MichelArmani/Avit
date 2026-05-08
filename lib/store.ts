@@ -47,6 +47,7 @@ interface AppState {
   clearTransient: () => void
   refreshProfile: () => Promise<User | null>
   refreshDriverProfile: () => Promise<DriverProfile | null>
+  saveFavorites: (places: FavoritePlace[]) => Promise<{ ok: boolean; error?: string }>
   refreshLocation: () => Promise<void>
   setLocation: (point: GeoPoint, label?: string) => void
   setUnreadNotifications: (count: number) => void
@@ -207,62 +208,3 @@ export const useAppStore = create<AppState>()((set, get) => ({
     const result = await passengerApi.getProfile()
     if (!result.ok) return null
     const user = normalizeUser(result.data)
-    set({ user, favorites: parseFavorites(user.fav_places), favoritesLoaded: true })
-    persist({ user, driverProfile: get().driverProfile, role: get().role, onlineSince: get().onlineSince })
-    return user
-  },
-
-  refreshDriverProfile: async () => {
-    const result = await driverApi.getProfile()
-    if (!result.ok) return null
-    const profile = result.data
-    const isOnline = Boolean(profile?.is_online)
-    const onlineSince = isOnline ? get().onlineSince ?? Date.now() : null
-    set({ driverProfile: profile, isOnline, onlineSince })
-    persist({ user: get().user, driverProfile: profile, role: get().role, onlineSince })
-    return profile
-  },
-
-  refreshLocation: async () => {
-    if (get().locationStatus === 'locating') return
-    set({ locationStatus: 'locating' })
-    const result = await getCurrentPosition()
-    if (!result.point) {
-      set({ locationStatus: result.failure === 'denied' ? 'denied' : 'error' })
-      return
-    }
-    set({ location: result.point, locationStatus: 'ready' })
-    const address = await reversePoint(result.point)
-    if (address) set({ locationLabel: address })
-  },
-
-  setLocation: (point, label) => {
-    set({ location: point, locationStatus: 'ready' })
-    if (label) set({ locationLabel: label })
-  },
-
-  setUnreadNotifications: (count) => set({ unreadNotifications: Math.max(0, count) }),
-}))
-
-setUnauthorizedHandler(() => {
-  const state = useAppStore.getState()
-  if (!state.token) return
-  storage.remove(StorageKeys.token)
-  storage.remove(StorageKeys.session)
-  useAppStore.setState({
-    token: null,
-    user: null,
-    driverProfile: null,
-    role: null,
-    isOnline: false,
-    onlineSince: null,
-    activeTrip: null,
-    availableTrips: [],
-    pendingTrip: null,
-    favorites: [],
-    favoritesLoaded: false,
-    unreadNotifications: 0,
-  })
-})
-
-export const selectIsAuthenticated = (state: AppState): boolean => Boolean(state.token && state.user)
