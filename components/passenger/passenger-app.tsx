@@ -152,3 +152,30 @@ export function PassengerApp() {
               exit={{ opacity: 0, y: 10 }}
               transition={{ duration: 0.22 }}
               className="flex min-h-0 flex-1 flex-col"
+            >
+              <BookingScreen onClose={closeBooking} initialDestination={preset} />
+            </motion.div>
+          ) : (
+            <motion.div
+              key={tab}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2 }}
+              className="flex min-h-0 flex-1 flex-col"
+            >
+              {tab === 'home' ? (
+                <HomeScreen onBook={openBooking} onOpenHistory={() => setTab('history')} onSwitchToDriver={switchToDriver} />
+              ) : tab === 'history' ? (
+                <TripHistoryScreen onBook={() => openBooking()} />
+              ) : (
+                <ProfileScreen onSwitchToDriver={switchToDriver} />
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+      {!activeTrip && !bookingOpen ? <BottomNav items={NAV_ITEMS} active={tab} onChange={(id) => setTab(id as Tab)} /> : null}
+    </div>
+  )
+}
