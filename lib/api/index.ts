@@ -1,6 +1,17 @@
 import { apiRequest } from '@/lib/api/client'
 import { toActiveTrip, toAvailableTrips } from '@/lib/api/normalize'
-import type { AuthSession, DriverProfile, NotificationItem, PassengerStats, User } from '@/lib/types'
+import type {
+  AuthSession,
+  DriverEarnings,
+  DriverProfile,
+  DriverRegistrationPayload,
+  DriverStats,
+  NotificationItem,
+  PassengerStats,
+  PlaceSearchResult,
+  TripHistoryItem,
+  User,
+} from '@/lib/types'
 
 interface RouteResponse {
   distance_km: number
@@ -113,3 +124,60 @@ export const passengerApi = {
   getStats: () => apiRequest<PassengerStats>('/passenger/stats'),
 }
 
+export const driverApi = {
+  register: (payload: DriverRegistrationPayload) =>
+    apiRequest<DriverProfile>('/driver/register', { method: 'POST', body: payload }),
+  getProfile: () => apiRequest<DriverProfile | null>('/driver/profile'),
+  updateProfile: (payload: Partial<DriverRegistrationPayload>) =>
+    apiRequest<DriverProfile | null>('/driver/profile', { method: 'PUT', body: payload }),
+  toggleOnline: () => apiRequest<{ is_online: boolean }>('/driver/toggle-online', { method: 'POST' }),
+  updateLocation: (latitude: number, longitude: number) =>
+    apiRequest<{ message?: string }>('/driver/location', {
+      method: 'POST',
+      body: { latitude, longitude },
+    }),
+  getAvailableTrips: async () => {
+    const result = await apiRequest<{ trips: unknown; count?: number; driver_online?: boolean }>(
+      '/driver/available-trips',
+    )
+    if (!result.ok) return result
+    return {
+      ok: true as const,
+      data: {
+        trips: toAvailableTrips(result.data?.trips),
+        count: result.data?.count ?? 0,
+        driver_online: Boolean(result.data?.driver_online),
+      },
+    }
+  },
+  acceptTrip: async (tripId: string) => {
+    const result = await apiRequest<unknown>(`/driver/trips/${tripId}/accept`, { method: 'POST' })
+    if (!result.ok) return result
+    return { ok: true as const, data: toActiveTrip(result.data) }
+  },
+  rejectTrip: (tripId: string) =>
+    apiRequest<{ message?: string }>(`/driver/trips/${tripId}/reject`, { method: 'POST' }),
+  cancelTrip: (tripId: string, reason: string) =>
+    apiRequest<{ message?: string }>(`/driver/trips/${tripId}/cancel`, { method: 'POST', body: { reason } }),
+  startTrip: async (tripId: string) => {
+    const result = await apiRequest<unknown>(`/driver/trips/${tripId}/start`, { method: 'POST' })
+    if (!result.ok) return result
+    return { ok: true as const, data: toActiveTrip(result.data) }
+  },
+  completeTrip: (tripId: string) =>
+    apiRequest<{ id: string; status: string }>(`/driver/trips/${tripId}/complete`, { method: 'POST' }),
+  confirmPayment: (tripId: string) =>
+    apiRequest<{ id: string; status: string }>(`/driver/trips/${tripId}/confirm-payment`, { method: 'POST' }),
+  getCurrentTrip: async () => {
+    const result = await apiRequest<unknown>('/driver/current-trip')
+    if (!result.ok) return result
+    return { ok: true as const, data: toActiveTrip(result.data) }
+  },
+  getHistory: (skip = 0, limit = 30, status?: string) =>
+    apiRequest<{ trips: TripHistoryItem[]; total: number }>('/driver/history', {
+      query: { skip, limit, status },
+    }),
+  getEarnings: (period: 'today' | 'week' | 'month') =>
+    apiRequest<DriverEarnings>('/driver/earnings', { query: { period } }),
+  getStats: () => apiRequest<DriverStats>('/driver/stats'),
+}
