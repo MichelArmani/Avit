@@ -109,3 +109,101 @@ export function ProfileScreen({ onSwitchToDriver }: { onSwitchToDriver: () => vo
           </button>
         </motion.div>
       </div>
+
+      <div className="px-5 pb-4">
+        {loadingStats ? (
+          <Skeleton className="h-[74px] rounded-2xl" />
+        ) : (
+          <div className="grid grid-cols-3 divide-x divide-white/[0.05] rounded-2xl border border-white/[0.06] bg-white/[0.02] py-3">
+            <div className="text-center">
+              <p className="tabular text-[17px] font-semibold text-foreground">{stats?.total_trips ?? 0}</p>
+              <p className="mt-0.5 text-[10px] uppercase tracking-[0.08em] text-muted-foreground/70">Viajes</p>
+            </div>
+            <div className="text-center">
+              <p className="tabular text-[17px] font-semibold text-foreground">{money(stats?.total_spent ?? 0)}</p>
+              <p className="mt-0.5 text-[10px] uppercase tracking-[0.08em] text-muted-foreground/70">Gastado</p>
+            </div>
+            <div className="text-center">
+              <p className="text-[13px] font-semibold text-foreground">
+                {stats?.member_since ? formatDate(stats.member_since) : formatDate(user?.created_at) === 'Sin fecha' ? '2026' : formatDate(user?.created_at)}
+              </p>
+              <p className="mt-1 text-[10px] uppercase tracking-[0.08em] text-muted-foreground/70">Miembro</p>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="px-5 pb-4">
+        <button
+          type="button"
+          onClick={onSwitchToDriver}
+          className="pressable flex w-full items-center gap-3.5 rounded-2xl border border-brand/20 bg-brand/[0.05] px-4 py-4 text-left"
+        >
+          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand text-brand-foreground">
+            <CarFront className="h-5 w-5" />
+          </span>
+          <span className="flex-1">
+            <span className="block text-[13.5px] font-semibold text-foreground">Conduce y gana con Avit</span>
+            <span className="mt-0.5 block text-[11px] text-muted-foreground">Recibe viajes y cobra directo.</span>
+          </span>
+          <ChevronRight className="h-4 w-4 text-brand" />
+        </button>
+      </div>
+
+      <div className="space-y-4 px-5 pb-8">
+        <div>
+          <SectionLabel>Cuenta</SectionLabel>
+          <div className="divide-y divide-white/[0.05] overflow-hidden rounded-2xl border border-white/[0.06] bg-card">
+            <ListRow icon={UserRound} title="Información personal" subtitle={user?.full_name} onClick={() => setProfileOpen(true)} />
+            <ListRow icon={Mail} title="Correo electrónico" subtitle={user?.email || 'Agregar correo'} onClick={() => setEmailOpen(true)} />
+            <ListRow icon={ShieldCheck} title="Teléfono verificado" subtitle={user?.phone_number} />
+          </div>
+        </div>
+
+        <div>
+          <SectionLabel>Preferencias</SectionLabel>
+          <div className="divide-y divide-white/[0.05] overflow-hidden rounded-2xl border border-white/[0.06] bg-card">
+            <ListRow
+              icon={MapPin}
+              title="Lugares guardados"
+              subtitle={favorites.length === 0 ? 'Agrega tus direcciones frecuentes' : `${favorites.length} ${favorites.length === 1 ? 'lugar' : 'lugares'}`}
+              onClick={() => setFavoritesOpen(true)}
+            />
+            <ListRow
+              icon={Bell}
+              title="Notificaciones"
+              subtitle={unread > 0 ? `${unread} sin leer` : 'Al día'}
+              onClick={() => setNotificationsOpen(true)}
+            />
+            <ListRow icon={HelpCircle} title="Centro de ayuda" onClick={() => setHelpOpen(true)} />
+          </div>
+        </div>
+
+        <div>
+          <SectionLabel>Legal</SectionLabel>
+          <div className="divide-y divide-white/[0.05] overflow-hidden rounded-2xl border border-white/[0.06] bg-card">
+            <ListRow icon={Info} title="Términos del servicio" onClick={() => setLegal('terms')} />
+            <ListRow icon={ShieldCheck} title="Política de privacidad" onClick={() => setLegal('privacy')} />
+          </div>
+        </div>
+
+        <ActionButton variant="danger" fullWidth icon={<LogOut className="h-4 w-4" />} onClick={() => clearSession()}>
+          Cerrar sesión
+        </ActionButton>
+
+        <p className="text-center text-[10.5px] text-muted-foreground/60">Avit {APP_VERSION} · Hecho en Venezuela</p>
+      </div>
+
+      <EditProfileSheet open={profileOpen} onClose={() => setProfileOpen(false)} />
+      <EditEmailSheet open={emailOpen} onClose={() => setEmailOpen(false)} />
+      <FavoritesSheet open={favoritesOpen} onClose={() => setFavoritesOpen(false)} />
+      <NotificationsSheet open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
+      <HelpCenterSheet
+        open={helpOpen}
+        onClose={() => setHelpOpen(false)}
+        onOpenLegal={(kind) => setLegal(kind)}
+      />
+      <LegalSheet open={legal !== null} kind={legal ?? 'terms'} onClose={() => setLegal(null)} />
+    </div>
+  )
+}
