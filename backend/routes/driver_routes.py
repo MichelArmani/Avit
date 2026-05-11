@@ -245,3 +245,193 @@ def _insert_driver(cursor, user_id, cleaned):
             cleaned['pagomovil_bank'],
         ),
     )
+
+
+@driver_bp.route('/register', methods=['POST'])
+@require_auth
+def register_driver():
+    data = json_body(required=True)
+    cleaned, errors = validate_driver_payload(data, partial=False)
+    if errors:
+        raise ApiError('Datos inválidos: ' + '; '.join(errors), 400)
+
+    cursor = g.db.cursor()
+    try:
+        if _driver_for_user(cursor, g.user['id']) is not None:
+            return error_json('El perfil de conductor ya existe', 409)
+        _insert_driver(cursor, g.user['id'], cleaned)
+        cursor.execute('UPDATE users SET is_driver = 1 WHERE id = %s', (g.user['id'],))
+        g.db.commit()
+        driver = _driver_for_user(cursor, g.user['id'])
+    except pymysql.err.IntegrityError:
+        g.db.rollback()
+        logger.warning('Licencia o placa duplicada para el usuario %s', g.user['id'])
+        raise ApiError('La licencia o la placa ya están registradas', 409)
+    finally:
+        cursor.close()
+
+    return success_json(_driver_payload(driver), 201)
+
+
+@driver_bp.route('/profile', methods=['GET'])
+@require_auth
+def get_driver_profile():
+    cursor = g.db.cursor()
+    try:
+        driver = _driver_for_user(cursor, g.user['id'])
+    finally:
+        cursor.close()
+    if driver is None:
+        return success_json(None, 200)
+    return success_json(_driver_payload(driver), 200)
+
+
+@driver_bp.route('/profile', methods=['PUT'])
+@require_auth
+def update_driver_profile():
+    data = json_body(required=True)
+    cleaned, errors = validate_driver_payload(data, partial=True)
+    if errors:
+        raise ApiError('Datos inválidos: ' + '; '.join(errors), 400)
+    if not cleaned:
+        raise ApiError('No hay campos para actualizar', 400)
+
+    cursor = g.db.cursor()
+    try:
+        if _driver_for_user(cursor, g.user['id']) is None:
+            raise ApiError('Perfil de conductor no encontrado', 404)
+        fields = [field + ' = %s' for field in cleaned]
+        params = list(cleaned.values())
+        params.append(g.user['id'])
+        cursor.execute('UPDATE drivers SET ' + ', '.join(fields) + ' WHERE user_id = %s', params)
+        g.db.commit()
+        driver = _driver_for_user(cursor, g.user['id'])
+    except pymysql.err.IntegrityError:
+        g.db.rollback()
+        logger.warning('Licencia o placa duplicada para el usuario %s', g.user['id'])
+        raise ApiError('La licencia o la placa ya están registradas', 409)
+    finally:
+        cursor.close()
+
+    return success_json(_driver_payload(driver), 200)
+
+
+@driver_bp.route('/toggle-online', methods=['POST'])
+@require_auth
+def toggle_online():
+    cursor = g.db.cursor()
+    try:
+        driver = _require_driver(cursor, g.user['id'])
+        new_status = not bool(driver['is_online'])
+        if new_status:
+            missing = _missing_driver_fields(driver)
+            if missing:
+                raise ApiError('Completa tu perfil de conductor antes de conectarte', 409)
+            if _license_expired(driver):
+                raise ApiError('Tu licencia de conducir está vencida', 409)
+        cursor.execute('UPDATE drivers SET is_online = %s WHERE id = %s', (new_status, driver['id']))
+        g.db.commit()
+    finally:
+        cursor.close()
+    return success_json({'is_online': bool(new_status)}, 200)
+
+
+@driver_bp.route('/location', methods=['POST'])
+@require_auth
+def update_location():
+    data = json_body(required=True)
+    latitude = _coordinate(data.get('latitude'), 'Latitud')
+    longitude = _coordinate(data.get('longitude'), 'Longitud')
+    if not -90 <= latitude <= 90:
+        raise ApiError('La latitud debe estar entre -90 y 90', 400)
+    if not -180 <= longitude <= 180:
+        raise ApiError('La longitud debe estar entre -180 y 180', 400)
+
+    cursor = g.db.cursor()
+    try:
+        driver = _require_driver(cursor, g.user['id'])
+        cursor.execute(
+            'UPDATE drivers SET current_lat = %s, current_lng = %s WHERE id = %s',
+            (latitude, longitude, driver['id']),
+        )
+        g.db.commit()
+    finally:
+        cursor.close()
+    return success_json({'message': 'Ubicación actualizada'}, 200)
+
+
+@driver_bp.route('/available-trips', methods=['GET'])
+@require_auth
+def available_trips():
+    cursor = g.db.cursor()
+    try:
+        driver = _require_driver(cursor, g.user['id'])
+        if not driver['is_online']:
+            return success_json({'trips': [], 'count': 0, 'driver_online': False}, 200)
+        cursor.execute(
+            'SELECT t.*, u.full_name AS passenger_name, u.phone_number AS passenger_phone, '
+            'u.rating AS passenger_user_rating '
+            'FROM trips t JOIN users u ON t.passenger_id = u.id '
+            "WHERE t.status = 'searching' AND t.driver_id IS NULL "
+            'AND t.created_at >= DATE_SUB(NOW(), INTERVAL 20 MINUTE) '
+            'ORDER BY t.created_at DESC'
+        )
+        rows = cursor.fetchall()
+    finally:
+        cursor.close()
+
+    driver_id = str(driver['id'])
+    trips = []
+    for row in rows:
+        rejected = _parse_rejected(row.get('rejected_drivers'))
+        if driver_id in rejected:
+            continue
+        trips.append(_available_trip(row, driver))
+    trips.sort(key=lambda item: item['distance_to_pickup'])
+    return success_json({'trips': trips, 'count': len(trips), 'driver_online': True}, 200)
+
+
+@driver_bp.route('/trips/<trip_id>/accept', methods=['POST'])
+@require_auth
+def accept_trip(trip_id):
+    cursor = g.db.cursor()
+    try:
+        driver = _require_driver(cursor, g.user['id'])
+        if not driver['is_online']:
+            raise ApiError('Debes estar en línea para aceptar viajes', 409)
+        if _missing_driver_fields(driver):
+            raise ApiError('Completa tu perfil de conductor antes de aceptar viajes', 409)
+        if _license_expired(driver):
+            raise ApiError('Tu licencia de conducir está vencida', 409)
+        cursor.execute(
+            "SELECT id FROM trips WHERE driver_id = %s AND status IN "
+            "('driver_assigned', 'driver_arriving', 'in_progress', 'pending_payment')",
+            (driver['id'],),
+        )
+        if cursor.fetchone() is not None:
+            raise ApiError('Ya tienes un viaje activo', 409)
+        cursor.execute(
+            "UPDATE trips SET driver_id = %s, status = 'driver_assigned', driver_assigned_at = NOW() "
+            "WHERE id = %s AND status = 'searching' AND driver_id IS NULL",
+            (driver['id'], trip_id),
+        )
+        if cursor.rowcount == 0:
+            g.db.rollback()
+            raise ApiError('El viaje ya no está disponible', 409)
+        cursor.execute('SELECT passenger_id FROM trips WHERE id = %s', (trip_id,))
+        accepted = cursor.fetchone()
+        create_notification(
+            cursor,
+            accepted['passenger_id'] if accepted else None,
+            'Conductor en camino',
+            g.user['full_name'] + ' aceptó tu viaje y se dirige al punto de recogida.',
+            'trip_accepted',
+            trip_id,
+        )
+        g.db.commit()
+        row = _trip_row(cursor, trip_id, driver['id'])
+    finally:
+        cursor.close()
+    if row is None:
+        raise ApiError('El viaje ya no está disponible', 409)
+    return success_json(_format_trip(row), 200)
