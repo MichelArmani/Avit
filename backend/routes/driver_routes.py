@@ -435,3 +435,377 @@ def accept_trip(trip_id):
     if row is None:
         raise ApiError('El viaje ya no está disponible', 409)
     return success_json(_format_trip(row), 200)
+
+
+@driver_bp.route('/trips/<trip_id>/reject', methods=['POST'])
+@require_auth
+def reject_trip(trip_id):
+    cursor = g.db.cursor()
+    try:
+        driver = _require_driver(cursor, g.user['id'])
+        cursor.execute('SELECT rejected_drivers FROM trips WHERE id = %s', (trip_id,))
+        trip = cursor.fetchone()
+        if trip is None:
+            raise ApiError('Viaje no encontrado', 404)
+        rejected = _parse_rejected(trip['rejected_drivers'])
+        rejected.add(str(driver['id']))
+        cursor.execute(
+            'UPDATE trips SET rejected_drivers = %s WHERE id = %s',
+            (json.dumps(sorted(rejected)), trip_id),
+        )
+        g.db.commit()
+    finally:
+        cursor.close()
+    return success_json({'message': 'Viaje rechazado', 'trip_id': trip_id}, 200)
+
+
+@driver_bp.route('/trips/<trip_id>/cancel', methods=['POST'])
+@require_auth
+def cancel_assigned_trip(trip_id):
+    data = json_body(required=False)
+    cursor = g.db.cursor()
+    try:
+        driver = _require_driver(cursor, g.user['id'])
+        trip = _trip_row(cursor, trip_id, driver['id'])
+        if trip is None:
+            raise ApiError('Viaje no encontrado', 404)
+        if trip['status'] not in ('driver_assigned', 'driver_arriving'):
+            raise ApiError('El viaje no se puede liberar en su estado actual', 409)
+        rejected = _parse_rejected(trip['rejected_drivers'])
+        rejected.add(str(driver['id']))
+        cursor.execute(
+            "UPDATE trips SET driver_id = NULL, status = 'searching', "
+            'driver_assigned_at = NULL, rejected_drivers = %s '
+            "WHERE id = %s AND driver_id = %s "
+            "AND status IN ('driver_assigned', 'driver_arriving')",
+            (json.dumps(sorted(rejected)), trip_id, driver['id']),
+        )
+        if cursor.rowcount == 0:
+            g.db.rollback()
+            raise ApiError('El viaje ya no está asignado a tu cuenta', 409)
+        create_notification(
+            cursor,
+            trip['passenger_id'],
+            'Conductor liberado',
+            'Tu conductor no pudo continuar con el viaje. Estamos buscando otro conductor.',
+            'trip_cancelled_by_driver',
+            trip_id,
+        )
+        g.db.commit()
+    finally:
+        cursor.close()
+    return success_json(
+        {'trip_id': trip_id, 'status': 'searching', 'message': 'Viaje liberado'},
+        200,
+    )
+
+
+@driver_bp.route('/trips/<trip_id>/start', methods=['POST'])
+@require_auth
+def start_trip(trip_id):
+    cursor = g.db.cursor()
+    try:
+        driver = _require_driver(cursor, g.user['id'])
+        trip = _trip_row(cursor, trip_id, driver['id'])
+        if trip is None:
+            raise ApiError('Viaje no encontrado', 404)
+        if trip['status'] not in ('driver_assigned', 'driver_arriving'):
+            raise ApiError('El viaje no se puede iniciar en su estado actual', 409)
+        cursor.execute(
+            "UPDATE trips SET status = 'in_progress', started_at = NOW() WHERE id = %s",
+            (trip_id,),
+        )
+        create_notification(
+            cursor,
+            trip['passenger_id'],
+            'Viaje iniciado',
+            'Tu viaje ha comenzado. Comparte tu recorrido si quieres mayor seguridad.',
+            'trip_started',
+            trip_id,
+        )
+        g.db.commit()
+        row = _trip_row(cursor, trip_id, driver['id'])
+    finally:
+        cursor.close()
+    return success_json(_format_trip(row), 200)
+
+
+@driver_bp.route('/trips/<trip_id>/complete', methods=['POST'])
+@require_auth
+def complete_trip(trip_id):
+    cursor = g.db.cursor()
+    try:
+        driver = _require_driver(cursor, g.user['id'])
+        trip = _trip_row(cursor, trip_id, driver['id'])
+        if trip is None:
+            raise ApiError('Viaje no encontrado', 404)
+        if trip['status'] != 'in_progress':
+            raise ApiError('El viaje no está en curso', 409)
+        cursor.execute(
+            "UPDATE trips SET status = 'pending_payment', actual_end_time = NOW(), "
+            'final_price = COALESCE(final_price, estimated_price) WHERE id = %s',
+            (trip_id,),
+        )
+        create_notification(
+            cursor,
+            trip['passenger_id'],
+            'Viaje completado',
+            'Llegaste a tu destino. Realiza el pago para cerrar el viaje.',
+            'trip_completed',
+            trip_id,
+        )
+        g.db.commit()
+    finally:
+        cursor.close()
+    return success_json({'id': trip_id, 'status': 'pending_payment'}, 200)
+
+
+@driver_bp.route('/trips/<trip_id>/confirm-payment', methods=['POST'])
+@require_auth
+def confirm_payment(trip_id):
+    cursor = g.db.cursor()
+    try:
+        driver = _require_driver(cursor, g.user['id'])
+        trip = _trip_row(cursor, trip_id, driver['id'])
+        if trip is None:
+            raise ApiError('Viaje no encontrado', 404)
+        if trip['status'] != 'pending_payment':
+            raise ApiError('El viaje no está pendiente de pago', 409)
+        cursor.execute(
+            'UPDATE trips SET driver_payment_confirmed = 1, '
+            'driver_payment_confirmed_at = NOW() WHERE id = %s',
+            (trip_id,),
+        )
+        cursor.execute(
+            'SELECT passenger_payment_confirmed FROM trips WHERE id = %s',
+            (trip_id,),
+        )
+        updated = cursor.fetchone()
+        status = 'pending_payment'
+        if updated is not None and updated['passenger_payment_confirmed']:
+            cursor.execute("UPDATE trips SET status = 'waiting_for_rating' WHERE id = %s", (trip_id,))
+            status = 'waiting_for_rating'
+            create_notification(
+                cursor,
+                trip['passenger_id'],
+                'Pago confirmado',
+                'El conductor confirmó tu pago. Califica tu viaje para finalizar.',
+                'payment_confirmed',
+                trip_id,
+            )
+        g.db.commit()
+    finally:
+        cursor.close()
+    return success_json({'id': trip_id, 'status': status}, 200)
+
+
+@driver_bp.route('/current-trip', methods=['GET'])
+@require_auth
+def current_trip():
+    cursor = g.db.cursor()
+    try:
+        driver = _driver_for_user(cursor, g.user['id'])
+        if driver is None:
+            return success_json(None, 200)
+        cursor.execute(
+            'SELECT t.*, u.full_name AS passenger_name, u.phone_number AS passenger_phone, '
+            'u.rating AS passenger_user_rating '
+            'FROM trips t JOIN users u ON t.passenger_id = u.id '
+            'WHERE t.driver_id = %s AND ('
+            "t.status IN ('driver_assigned', 'driver_arriving', 'in_progress', 'pending_payment') "
+            "OR (t.status = 'waiting_for_rating' AND t.driver_rating IS NULL)"
+            ') ORDER BY t.created_at DESC LIMIT 1',
+            (driver['id'],),
+        )
+        row = cursor.fetchone()
+    finally:
+        cursor.close()
+    if row is None:
+        return success_json(None, 200)
+    return success_json(_format_trip(row), 200)
+
+
+@driver_bp.route('/history', methods=['GET'])
+@require_auth
+def driver_history():
+    skip = request.args.get('skip', type=int) or 0
+    limit = request.args.get('limit', type=int) or 20
+    skip = max(0, skip)
+    limit = min(max(1, limit), 100)
+    status = (request.args.get('status') or '').strip()
+
+    cursor = g.db.cursor()
+    try:
+        driver = _driver_for_user(cursor, g.user['id'])
+        if driver is None:
+            return success_json({'trips': [], 'total': 0}, 200)
+        filters = 't.driver_id = %s'
+        params = [driver['id']]
+        if status:
+            filters += ' AND t.status = %s'
+            params.append(status)
+        cursor.execute(
+            'SELECT COUNT(*) AS total FROM trips t WHERE ' + filters,
+            params,
+        )
+        total = int(cursor.fetchone()['total'] or 0)
+        cursor.execute(
+            'SELECT t.*, u.full_name AS passenger_name, u.phone_number AS passenger_phone '
+            'FROM trips t JOIN users u ON t.passenger_id = u.id '
+            'WHERE ' + filters + ' ORDER BY t.created_at DESC LIMIT %s OFFSET %s',
+            params + [limit, skip],
+        )
+        rows = cursor.fetchall()
+    finally:
+        cursor.close()
+
+    trips = []
+    for row in rows:
+        price = row['final_price'] if row['final_price'] is not None else row['estimated_price']
+        trips.append(
+            {
+                'trip_id': row['id'],
+                'status': row['status'],
+                'origin_address': row['origin_address'],
+                'destination_address': row['dest_address'],
+                'total_price': float(price or 0),
+                'created_at': row['created_at'],
+                'passenger_rating': row['passenger_rating'],
+                'driver_rating': row['driver_rating'],
+                'passenger': {
+                    'name': row['passenger_name'],
+                    'phone': row['passenger_phone'],
+                },
+                'vehicle_type': row['vehicle_type'] or 'economy',
+                'payment_method': row['payment_method'] or 'cash',
+            }
+        )
+    return success_json({'trips': trips, 'total': total}, 200)
+
+
+@driver_bp.route('/earnings', methods=['GET'])
+@require_auth
+def driver_earnings():
+    period = (request.args.get('period') or 'week').strip().lower()
+    if period not in ('today', 'week', 'month'):
+        raise ApiError('El período debe ser today, week o month', 400)
+
+    today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    if period == 'today':
+        start = today
+    elif period == 'week':
+        start = today - timedelta(days=6)
+    else:
+        start = today - timedelta(days=29)
+
+    cursor = g.db.cursor()
+    try:
+        driver = _driver_for_user(cursor, g.user['id'])
+        rows = []
+        if driver is not None:
+            cursor.execute(
+                'SELECT DATE(actual_end_time) AS trip_date, COUNT(*) AS trips, '
+                'COALESCE(SUM(COALESCE(final_price, estimated_price)), 0) AS gross '
+                'FROM trips WHERE driver_id = %s AND actual_end_time IS NOT NULL '
+                "AND status <> 'cancelled' AND actual_end_time >= %s "
+                'GROUP BY DATE(actual_end_time) ORDER BY trip_date ASC',
+                (driver['id'], start),
+            )
+            rows = cursor.fetchall()
+    finally:
+        cursor.close()
+
+    by_date = {}
+    for row in rows:
+        by_date[row['trip_date']] = (float(row['gross'] or 0), int(row['trips'] or 0))
+
+    gross = round(sum(value[0] for value in by_date.values()), 2)
+    total_trips = sum(value[1] for value in by_date.values())
+    commission = min(max(Config.COMMISSION_PERCENT, 0.0), 100.0) / 100.0
+    platform_fee = round(gross * commission, 2)
+    driver_earnings = round(gross - platform_fee, 2)
+    avg_per_trip = round(driver_earnings / total_trips, 2) if total_trips else 0.0
+
+    breakdown = []
+    for trip_date in sorted(by_date):
+        day_gross, day_trips = by_date[trip_date]
+        breakdown.append(
+            {
+                'day': DAY_NAMES[trip_date.weekday()],
+                'date': trip_date,
+                'earnings': round(day_gross * (1 - commission), 2),
+                'trips': day_trips,
+            }
+        )
+
+    return success_json(
+        {
+            'period': period,
+            'gross_earnings': gross,
+            'platform_fee': platform_fee,
+            'driver_earnings': driver_earnings,
+            'total_trips': total_trips,
+            'avg_per_trip': avg_per_trip,
+            'daily_breakdown': breakdown,
+        },
+        200,
+    )
+
+
+@driver_bp.route('/stats', methods=['GET'])
+@require_auth
+def driver_stats():
+    cursor = g.db.cursor()
+    try:
+        driver = _driver_for_user(cursor, g.user['id'])
+        total_earnings = 0.0
+        completed_trips = 0
+        if driver is not None:
+            cursor.execute(
+                "SELECT COUNT(*) AS total FROM trips WHERE driver_id = %s AND status = 'completed'",
+                (driver['id'],),
+            )
+            completed_trips = int(cursor.fetchone()['total'] or 0)
+            cursor.execute(
+                'SELECT COALESCE(SUM(COALESCE(final_price, estimated_price)), 0) AS gross '
+                'FROM trips WHERE driver_id = %s AND actual_end_time IS NOT NULL '
+                "AND status <> 'cancelled'",
+                (driver['id'],),
+            )
+            gross = float(cursor.fetchone()['gross'] or 0)
+            total_earnings = round(gross * (1 - min(max(Config.COMMISSION_PERCENT, 0.0), 100.0) / 100.0), 2)
+    finally:
+        cursor.close()
+
+    if driver is None:
+        return success_json(
+            {
+                'total_trips': 0,
+                'avg_rating': 5.0,
+                'acceptance_rate': 100.0,
+                'cancellation_rate': 0.0,
+                'total_earnings': 0.0,
+            },
+            200,
+        )
+
+    return success_json(
+        {
+            'total_trips': max(completed_trips, int(driver['total_trips'] or 0)),
+            'avg_rating': float(driver['rating']) if driver['rating'] is not None else 5.0,
+            'acceptance_rate': (
+                float(driver['acceptance_rate']) if driver['acceptance_rate'] is not None else 100.0
+            ),
+            'cancellation_rate': (
+                float(driver['cancellation_rate']) if driver['cancellation_rate'] is not None else 0.0
+            ),
+            'total_earnings': total_earnings,
+        },
+        200,
+    )
+
+
+@driver_bp.route('/scheduled-trips', methods=['GET'])
+@require_auth
+def get_scheduled_trips():
+    return success_json({'trips': []}, 200)
