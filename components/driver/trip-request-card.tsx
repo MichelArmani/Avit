@@ -127,3 +127,33 @@ export function TripRequestCard({
             <span className="h-1 w-1 rounded-full bg-white/20" />
             <span>{trip.vehicle_type === 'premium' ? 'Premium' : trip.vehicle_type === 'comfort' ? 'Comfort' : 'Económico'}</span>
           </div>
+
+          <div className="flex gap-3">
+            <button
+              type="button"
+              onClick={onReject}
+              disabled={processing}
+              className="pressable flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl border border-white/[0.07] bg-white/[0.04] text-[13.5px] font-semibold text-foreground disabled:opacity-50"
+            >
+              <X className="h-4 w-4" />
+              Rechazar
+            </button>
+            <button
+              type="button"
+              onClick={onAccept}
+              disabled={processing}
+              className="pressable flex h-14 flex-[1.6] items-center justify-center gap-2 rounded-2xl bg-brand text-[14px] font-semibold text-brand-foreground shadow-brand disabled:opacity-60"
+            >
+              {processing ? (
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-brand-foreground/30 border-t-brand-foreground" />
+              ) : (
+                <Check className="h-4 w-4" strokeWidth={2.6} />
+              )}
+              Aceptar viaje
+            </button>
+          </div>
+        </div>
+      </motion.div>
+    </div>
+  )
+}
