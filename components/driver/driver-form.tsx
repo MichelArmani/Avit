@@ -169,3 +169,107 @@ export function DriverForm({
           error={errors.license_expiry}
         />
       </section>
+
+      <section className="space-y-3">
+        <div className="flex items-center gap-2 px-1">
+          <CarFront className="h-4 w-4 text-brand" />
+          <h3 className="text-[12px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">Vehículo</h3>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <TextField
+            label="Marca"
+            value={form.vehicle_make}
+            onChange={(event) => set('vehicle_make', event.target.value)}
+            placeholder="Toyota"
+            error={errors.vehicle_make}
+          />
+          <TextField
+            label="Modelo"
+            value={form.vehicle_model}
+            onChange={(event) => set('vehicle_model', event.target.value)}
+            placeholder="Corolla"
+            error={errors.vehicle_model}
+          />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <TextField
+            label="Año"
+            type="number"
+            inputMode="numeric"
+            value={form.vehicle_year}
+            onChange={(event) => set('vehicle_year', event.target.value)}
+            placeholder="2022"
+            error={errors.vehicle_year}
+          />
+          <TextField
+            label="Color"
+            value={form.vehicle_color}
+            onChange={(event) => set('vehicle_color', event.target.value)}
+            placeholder="Negro"
+            error={errors.vehicle_color}
+          />
+        </div>
+        <TextField
+          label="Placa"
+          value={form.vehicle_plate}
+          onChange={(event) => set('vehicle_plate', event.target.value.toUpperCase())}
+          placeholder="AB123CD"
+          maxLength={10}
+          error={errors.vehicle_plate}
+        />
+      </section>
+
+      <section className="space-y-3">
+        <div className="flex items-center gap-2 px-1">
+          <CreditCard className="h-4 w-4 text-brand" />
+          <h3 className="text-[12px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">Pago Móvil</h3>
+        </div>
+        <p className="px-1 text-[11.5px] leading-relaxed text-muted-foreground">
+          El pasajero usará estos datos para pagarte. Verifícalos antes de guardar.
+        </p>
+        <TextField
+          label="Teléfono"
+          type="tel"
+          inputMode="tel"
+          value={form.pagomovil_phone}
+          onChange={(event) => set('pagomovil_phone', event.target.value)}
+          placeholder="04121234567"
+          error={errors.pagomovil_phone}
+        />
+        <TextField
+          label="Cédula"
+          value={form.pagomovil_ci}
+          onChange={(event) => set('pagomovil_ci', event.target.value.toUpperCase())}
+          placeholder="V12345678"
+          error={errors.pagomovil_ci}
+        />
+        <SelectField
+          label="Banco"
+          value={form.pagomovil_bank}
+          onChange={(value) => set('pagomovil_bank', value)}
+          options={VENEZUELAN_BANKS.map((bank) => ({ value: bank, label: bank }))}
+          placeholder="Selecciona tu banco"
+          error={errors.pagomovil_bank}
+        />
+      </section>
+
+      <FormError message={error} />
+
+      <div className="space-y-2">
+        <ActionButton fullWidth type="submit" loading={loading}>
+          {mode === 'register' ? 'Activar cuenta de conductor' : 'Guardar cambios'}
+        </ActionButton>
+        {onCancel ? (
+          <ActionButton fullWidth variant="ghost" size="md" onClick={onCancel}>
+            Cancelar
+          </ActionButton>
+        ) : null}
+      </div>
+
+      <p className="flex items-start gap-2 px-1 pb-2 text-[10.5px] leading-relaxed text-muted-foreground/70">
+        <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-warning" />
+        Al activarte como conductor confirmas que tus documentos y tu vehículo están vigentes y en condiciones.
+      </p>
+    </form>
+  )
+}
