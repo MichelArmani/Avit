@@ -168,3 +168,129 @@ export function DriverProfileScreen({ onEditProfile }: { onEditProfile?: () => v
       {!complete ? (
         <div className="px-5 pb-4">
           <button
+            type="button"
+            onClick={() => setEditing(true)}
+            className="flex w-full items-start gap-3 rounded-2xl border border-warning/25 bg-warning/[0.07] px-4 py-3.5 text-left"
+          >
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+            <span className="flex-1">
+              <span className="block text-[12.5px] font-semibold text-warning">Perfil incompleto</span>
+              <span className="mt-0.5 block text-[11px] leading-relaxed text-muted-foreground">
+                Completa los datos del vehículo y Pago Móvil para recibir viajes.
+              </span>
+            </span>
+            <ChevronRight className="mt-1 h-4 w-4 text-warning" />
+          </button>
+        </div>
+      ) : null}
+
+      <div className="px-5 pb-4">
+        {loadingStats ? (
+          <Skeleton className="h-[82px] rounded-2xl" />
+        ) : (
+          <div className="grid grid-cols-4 gap-2">
+            <StatTile label="Viajes" value={stats?.total_trips ?? profile.total_trips ?? 0} />
+            <StatTile label="Rating" value={Number(stats?.avg_rating ?? profile.rating ?? 5).toFixed(1)} />
+            <StatTile label="Acept." value={`${Math.round(stats?.acceptance_rate ?? profile.acceptance_rate ?? 100)}%`} />
+            <StatTile label="Cancel." value={`${Math.round(stats?.cancellation_rate ?? profile.cancellation_rate ?? 0)}%`} />
+          </div>
+        )}
+      </div>
+
+      <div className="space-y-4 px-5 pb-8">
+        <div className="rounded-2xl border border-white/[0.06] bg-card px-4 py-4">
+          <div className="mb-3 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <CarFront className="h-4 w-4 text-brand" />
+              <h3 className="text-[13px] font-semibold text-foreground">Mi vehículo</h3>
+            </div>
+            <button type="button" onClick={() => setEditing(true)} className="text-[11.5px] font-medium text-brand">
+              Editar
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-y-2.5 text-[12px]">
+            <div>
+              <p className="text-muted-foreground">Marca</p>
+              <p className="font-medium text-foreground">{profile.vehicle_make || '—'}</p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Modelo</p>
+              <p className="font-medium text-foreground">{profile.vehicle_model || '—'}</p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Año</p>
+              <p className="font-medium text-foreground">{profile.vehicle_year || '—'}</p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Color</p>
+              <p className="font-medium text-foreground">{profile.vehicle_color || '—'}</p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Placa</p>
+              <p className="font-medium uppercase text-foreground">{profile.vehicle_plate || '—'}</p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Licencia</p>
+              <p className={`font-medium uppercase ${expired ? 'text-destructive' : 'text-foreground'}`}>{profile.license_number || '—'}</p>
+            </div>
+          </div>
+          <p className="mt-3 border-t border-white/[0.05] pt-2.5 text-[10.5px] text-muted-foreground">
+            Licencia válida hasta {formatDate(profile.license_expiry)}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-white/[0.06] bg-card px-4 py-4">
+          <div className="mb-3 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <CreditCard className="h-4 w-4 text-brand" />
+              <h3 className="text-[13px] font-semibold text-foreground">Pago Móvil</h3>
+            </div>
+            <button type="button" onClick={() => setEditing(true)} className="text-[11.5px] font-medium text-brand">
+              Editar
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-y-2.5 text-[12px]">
+            <div>
+              <p className="text-muted-foreground">Teléfono</p>
+              <p className="font-medium text-foreground">{profile.pagomovil_phone || 'No registrado'}</p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Cédula</p>
+              <p className="font-medium uppercase text-foreground">{profile.pagomovil_ci || 'No registrado'}</p>
+            </div>
+            <div className="col-span-2">
+              <p className="text-muted-foreground">Banco</p>
+              <p className="font-medium text-foreground">{profile.pagomovil_bank || 'No registrado'}</p>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div className="divide-y divide-white/[0.05] overflow-hidden rounded-2xl border border-white/[0.06] bg-card">
+            <ListRow icon={UserRound} title="Cambiar a pasajero" subtitle="Pide un viaje cuando no conduzcas" onClick={() => setRole('passenger')} />
+            <ListRow icon={Bell} title="Notificaciones" subtitle="Avisos de viajes y pagos" onClick={() => setNotificationsOpen(true)} />
+            <ListRow icon={HelpCircle} title="Centro de ayuda" onClick={() => setHelpOpen(true)} />
+            <ListRow icon={Info} title="Términos y privacidad" onClick={() => setLegal('terms')} />
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 rounded-2xl border border-white/[0.06] bg-white/[0.02] px-4 py-3">
+          <Award className="h-4 w-4 text-brand" />
+          <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+            Mantén tu calificación alta para recibir más solicitudes.
+          </p>
+        </div>
+
+        <ActionButton variant="danger" fullWidth icon={<LogOut className="h-4 w-4" />} onClick={() => clearSession()}>
+          Cerrar sesión
+        </ActionButton>
+
+        <p className="text-center text-[10.5px] text-muted-foreground/60">Avit Conductor 3.0 · Hecho en Venezuela</p>
+      </div>
+
+      <NotificationsSheet open={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
+      <HelpCenterSheet open={helpOpen} onClose={() => setHelpOpen(false)} onOpenLegal={(kind) => setLegal(kind)} />
+      <LegalSheet open={legal !== null} kind={legal ?? 'terms'} onClose={() => setLegal(null)} />
+    </div>
+  )
+}
