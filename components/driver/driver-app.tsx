@@ -292,9 +292,3 @@ export function DriverApp() {
   })
 
   if (initialCheck) {
-    return (
-      <div className="flex min-h-0 flex-1 items-center justify-center bg-background">
-        <div className="h-6 w-6 animate-spin rounded-full border-2 border-brand/25 border-t-brand" />
-      </div>
-    )
-  }
