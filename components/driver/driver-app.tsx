@@ -292,3 +292,137 @@ export function DriverApp() {
   })
 
   if (initialCheck) {
+    return (
+      <div className="flex min-h-0 flex-1 items-center justify-center bg-background">
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-brand/25 border-t-brand" />
+      </div>
+    )
+  }
+
+  if (!profileChecked) {
+    return (
+      <div className="flex min-h-0 flex-1 items-center justify-center bg-background">
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-brand/25 border-t-brand" />
+      </div>
+    )
+  }
+
+  if (!profile && profileError) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 bg-background px-8 text-center">
+        <p className="text-[15px] font-semibold text-foreground">No pudimos cargar tu perfil</p>
+        <p className="max-w-[270px] text-[12px] leading-relaxed text-muted-foreground">{profileError}</p>
+        <button
+          type="button"
+          onClick={() => setProfileReload((value) => value + 1)}
+          className="rounded-full bg-brand px-5 py-2.5 text-[12.5px] font-semibold text-brand-foreground"
+        >
+          Reintentar
+        </button>
+      </div>
+    )
+  }
+
+  if (!profile) {
+    return <DriverProfileScreen />
+  }
+
+  const showTrip = Boolean(activeTrip)
+  const showRequest = Boolean(pendingTrip && isOnline && !activeTrip)
+
+  return (
+    <div className="flex h-dvh max-h-dvh w-full flex-col overflow-hidden bg-background">
+      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+        {showTrip && activeTrip ? (
+          activeTrip.status === 'pending_payment' ? (
+            <PaymentStage onOpenPayment={() => setPaymentOpen(true)} />
+          ) : activeTrip.status === 'waiting_for_rating' ? (
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 text-center">
+              <div className="flex h-16 w-16 items-center justify-center rounded-full bg-brand/10 text-brand">
+                <Star className="h-7 w-7" />
+              </div>
+              <h2 className="mt-4 text-[20px] font-semibold text-foreground">Califica al pasajero</h2>
+              <p className="mt-1.5 max-w-[270px] text-[12px] leading-relaxed text-muted-foreground">
+                Cierra el viaje calificando a {activeTrip.passenger?.name ?? 'tu pasajero'}.
+              </p>
+              <ActionButton className="mt-4" size="md" onClick={() => setRatingOpen(true)}>
+                Calificar
+              </ActionButton>
+            </div>
+          ) : (
+            <ActiveDriverTrip phase={phase} onArrive={arrive} onComplete={complete} />
+          )
+        ) : (
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={tab}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.2 }}
+              className="flex min-h-0 flex-1 flex-col"
+            >
+              {tab === 'home' ? (
+                <DriverHomeScreen onOpenProfile={() => setTab('profile')} onSelectTrip={(trip) => setPendingTrip(trip)} />
+              ) : tab === 'earnings' ? (
+                <EarningsScreen />
+              ) : tab === 'history' ? (
+                <DriverHistoryScreen />
+              ) : (
+                <DriverProfileScreen />
+              )}
+            </motion.div>
+          </AnimatePresence>
+        )}
+      </div>
+
+      {!showTrip && !showRequest ? <BottomNav items={NAV_ITEMS} active={tab} onChange={(id) => setTab(id as DriverTab)} /> : null}
+
+      <AnimatePresence>
+        {showRequest && pendingTrip ? (
+          <TripRequestCard
+            key={pendingTrip.trip_id}
+            trip={pendingTrip}
+            onAccept={() => void acceptTrip()}
+            onReject={() => void rejectTrip()}
+            processing={accepting || rejecting}
+          />
+        ) : null}
+      </AnimatePresence>
+
+      {activeTrip ? (
+        <>
+          <DriverPaymentSheet
+            open={paymentOpen}
+            onClose={() => setPaymentOpen(false)}
+            trip={activeTrip}
+            onConfirmed={(status) => {
+              setActiveTrip({
+                ...activeTrip,
+                driver_payment_confirmed: true,
+                status: status === 'waiting_for_rating' ? 'waiting_for_rating' : 'pending_payment',
+              })
+            }}
+          />
+          <RatingSheet
+            open={ratingOpen}
+            onClose={() => {
+              setRatingOpen(false)
+              setRatingDismissed(true)
+            }}
+            tripId={activeTrip.id}
+            name={activeTrip.passenger?.name ?? 'Pasajero'}
+            mode="driver"
+            onRated={() => {
+              setRatingOpen(false)
+              setRatingDismissed(false)
+              setActiveTrip(null)
+              setPaymentOpen(false)
+              toast.success('Viaje cerrado')
+            }}
+          />
+        </>
+      ) : null}
+    </div>
+  )
+}
