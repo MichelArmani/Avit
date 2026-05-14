@@ -122,3 +122,70 @@ export function PlaceSearchSheet({
         </div>
 
         {favorites.length > 0 && query.trim().length < 2 ? (
+          <div>
+            <p className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/70">Guardados</p>
+            <div className="space-y-1">
+              {favorites.slice(0, 4).map((place) => (
+                <button
+                  key={place.id}
+                  type="button"
+                  disabled={!place.coordinates}
+                  onClick={() => {
+                    if (!place.coordinates) return
+                    onSelect({ address: place.address, lat: place.coordinates.lat, lng: place.coordinates.lng })
+                  }}
+                  className="flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-left transition-colors hover:bg-white/[0.04] disabled:opacity-40"
+                >
+                  <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/[0.05] text-brand">
+                    <MapPin className="h-4 w-4" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-medium text-foreground">{place.name}</span>
+                    <span className="block truncate text-[11.5px] text-muted-foreground">{place.address}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {query.trim().length >= 2 ? (
+          <div className="min-h-[120px]">
+            {loading && results.length === 0 ? (
+              <div className="space-y-2 py-2">
+                {[0, 1, 2].map((index) => (
+                  <div key={index} className="skeleton h-14 rounded-2xl" />
+                ))}
+              </div>
+            ) : results.length > 0 ? (
+              <div className="space-y-1">
+                {results.map((place) => (
+                  <button
+                    key={place.id}
+                    type="button"
+                    onClick={() => onSelect({ address: place.description || place.main_text, lat: place.lat, lng: place.lng })}
+                    className="flex w-full items-start gap-3 rounded-2xl px-3 py-3 text-left transition-colors hover:bg-white/[0.04]"
+                  >
+                    <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/[0.05] text-muted-foreground">
+                      <MapPin className="h-4 w-4" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13.5px] font-medium text-foreground">{place.main_text}</span>
+                      <span className="mt-0.5 block truncate text-[11.5px] text-muted-foreground">{place.secondary_text}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="flex flex-col items-center justify-center gap-1 py-8 text-center">
+                <MapPin className="h-6 w-6 text-muted-foreground/50" />
+                <p className="text-[13px] font-medium text-foreground">Sin resultados</p>
+                <p className="text-[11.5px] text-muted-foreground">Prueba con otra referencia o fija el punto en el mapa.</p>
+              </div>
+            )}
+          </div>
+        ) : null}
+      </div>
+    </Sheet>
+  )
+}
