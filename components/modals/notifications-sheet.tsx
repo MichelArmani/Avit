@@ -123,3 +123,6 @@ export function NotificationsSheet({ open, onClose }: { open: boolean; onClose: 
           })
         )}
       </div>
+    </Sheet>
+  )
+}
