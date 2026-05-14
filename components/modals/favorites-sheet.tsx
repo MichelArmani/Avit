@@ -187,3 +187,62 @@ export function FavoritesSheet({ open, onClose }: { open: boolean; onClose: () =
           )}
         </div>
       ) : (
+        <div className="space-y-4 pb-2">
+          <button
+            type="button"
+            onClick={() => setMode('list')}
+            className="flex items-center gap-1.5 text-[12px] font-medium text-muted-foreground"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Volver a la lista
+          </button>
+          <TextField label="Nombre" value={name} onChange={(event) => setName(event.target.value)} placeholder="Casa, Trabajo, Gimnasio" maxLength={40} />
+          <div>
+            <TextField
+              label="Dirección"
+              value={address}
+              onChange={(event) => {
+                setAddress(event.target.value)
+                setCoordinates(undefined)
+              }}
+              placeholder="Buscar dirección"
+              icon={<Search className="h-[18px] w-[18px]" />}
+              trailing={searching ? <Loader2 className="mr-3 h-4 w-4 animate-spin text-brand" /> : null}
+            />
+            {results.length > 0 ? (
+              <div className="mt-2 max-h-56 overflow-y-auto rounded-2xl border border-white/[0.07] bg-card">
+                {results.map((result) => (
+                  <button
+                    key={result.id}
+                    type="button"
+                    onClick={() => {
+                      setAddress(result.description || result.main_text)
+                      setCoordinates({ lat: result.lat, lng: result.lng })
+                      setResults([])
+                    }}
+                    className="flex w-full items-start gap-2 border-b border-white/[0.05] px-3 py-2.5 text-left last:border-0 hover:bg-white/[0.04]"
+                  >
+                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
+                    <span className="min-w-0">
+                      <span className="block truncate text-[12.5px] font-medium text-foreground">{result.main_text}</span>
+                      <span className="block truncate text-[11px] text-muted-foreground">{result.secondary_text}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {coordinates ? (
+              <p className="mt-1.5 px-1 text-[11px] text-success">Ubicación confirmada en el mapa</p>
+            ) : (
+              <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">Selecciona un resultado para guardar la ubicación exacta.</p>
+            )}
+          </div>
+          <FormError message={error} />
+          <ActionButton fullWidth loading={saving} onClick={() => void submit()} disabled={!name.trim() || !address.trim()}>
+            {editingId ? 'Guardar cambios' : 'Guardar lugar'}
+          </ActionButton>
+        </div>
+      )}
+    </Sheet>
+  )
+}
