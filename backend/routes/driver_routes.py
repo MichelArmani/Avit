@@ -560,45 +560,6 @@ def complete_trip(trip_id):
     return success_json({'id': trip_id, 'status': 'pending_payment'}, 200)
 
 
-@driver_bp.route('/trips/<trip_id>/confirm-payment', methods=['POST'])
-@require_auth
-def confirm_payment(trip_id):
-    cursor = g.db.cursor()
-    try:
-        driver = _require_driver(cursor, g.user['id'])
-        trip = _trip_row(cursor, trip_id, driver['id'])
-        if trip is None:
-            raise ApiError('Viaje no encontrado', 404)
-        if trip['status'] != 'pending_payment':
-            raise ApiError('El viaje no está pendiente de pago', 409)
-        cursor.execute(
-            'UPDATE trips SET driver_payment_confirmed = 1, '
-            'driver_payment_confirmed_at = NOW() WHERE id = %s',
-            (trip_id,),
-        )
-        cursor.execute(
-            'SELECT passenger_payment_confirmed FROM trips WHERE id = %s',
-            (trip_id,),
-        )
-        updated = cursor.fetchone()
-        status = 'pending_payment'
-        if updated is not None and updated['passenger_payment_confirmed']:
-            cursor.execute("UPDATE trips SET status = 'waiting_for_rating' WHERE id = %s", (trip_id,))
-            status = 'waiting_for_rating'
-            create_notification(
-                cursor,
-                trip['passenger_id'],
-                'Pago confirmado',
-                'El conductor confirmó tu pago. Califica tu viaje para finalizar.',
-                'payment_confirmed',
-                trip_id,
-            )
-        g.db.commit()
-    finally:
-        cursor.close()
-    return success_json({'id': trip_id, 'status': status}, 200)
-
-
 @driver_bp.route('/current-trip', methods=['GET'])
 @require_auth
 def current_trip():
