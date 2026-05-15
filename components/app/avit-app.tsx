@@ -5,6 +5,8 @@ import { useEffect, useState } from 'react'
 
 import { AuthFlow } from '@/components/auth/auth-flow'
 import { RoleSelector } from '@/components/auth/role-selector'
+import { DriverApp } from '@/components/driver/driver-app'
+import { PassengerApp } from '@/components/passenger/passenger-app'
 import { ErrorBoundary } from '@/components/ui-kit/error-boundary'
 import { OfflineBanner } from '@/components/ui-kit/offline-banner'
 import { AppSplash } from '@/components/ui-kit/splash'
@@ -138,17 +140,27 @@ function RootRouter() {
             >
               <RoleSelector />
             </motion.div>
-          ) : (
+          ) : role === 'passenger' ? (
             <motion.div
-              key="pending"
+              key="passenger"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
+              transition={{ duration: 0.25 }}
               className="flex min-h-dvh flex-col"
             >
-              <div className="flex flex-1 items-center justify-center text-[12px] text-muted-foreground">
-                Cargando tu panel…
-              </div>
+              <PassengerApp />
+            </motion.div>
+          ) : (
+            <motion.div
+              key="driver"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.25 }}
+              className="flex min-h-dvh flex-col"
+            >
+              <DriverApp />
             </motion.div>
           )}
         </AnimatePresence>
