@@ -105,3 +105,54 @@ export function HelpCenterSheet({
             </p>
           </div>
         ) : null}
+
+        <div className="pt-2">
+          <p className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground/70">Preguntas frecuentes</p>
+          <div className="divide-y divide-white/[0.05] overflow-hidden rounded-2xl border border-white/[0.06]">
+            {FAQ.map((item) => (
+              <details key={item.question} className="group bg-white/[0.02] px-4 py-3">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-[13px] font-medium text-foreground [&::-webkit-details-marker]:hidden">
+                  {item.question}
+                  <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+                </summary>
+                <p className="mt-2 text-[12px] leading-relaxed text-muted-foreground">{item.answer}</p>
+              </details>
+            ))}
+          </div>
+        </div>
+
+        {onOpenLegal ? (
+          <div className="flex gap-2 pt-2">
+            <ActionButton
+              variant="outline"
+              size="sm"
+              fullWidth
+              onClick={() => {
+                onClose()
+                onOpenLegal('terms')
+              }}
+            >
+              Términos
+            </ActionButton>
+            <ActionButton
+              variant="outline"
+              size="sm"
+              fullWidth
+              onClick={() => {
+                onClose()
+                onOpenLegal('privacy')
+              }}
+            >
+              Privacidad
+            </ActionButton>
+          </div>
+        ) : null}
+
+        <div className="flex items-center justify-center gap-1.5 pt-3 text-[10.5px] text-muted-foreground/70">
+          <ShieldCheck className="h-3 w-3" />
+          Soporte oficial de Avit
+        </div>
+      </div>
+    </Sheet>
+  )
+}
