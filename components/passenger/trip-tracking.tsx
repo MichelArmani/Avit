@@ -34,6 +34,7 @@ import type { TripStatus } from '@/lib/types'
 const STATUS_COPY: Record<string, { title: string; subtitle: string }> = {
   searching: { title: 'Buscando conductor', subtitle: 'Esto suele tardar menos de un minuto' },
   driver_assigned: { title: 'Conductor asignado', subtitle: 'Va en camino a tu punto de recogida' },
+  driver_arriving: { title: 'Tu conductor está cerca', subtitle: 'Reúnete en el punto de recogida' },
   in_progress: { title: 'En camino', subtitle: 'Disfruta tu viaje' },
   pending_payment: { title: 'Viaje completado', subtitle: 'Realiza el pago al conductor' },
   waiting_for_rating: { title: '¡Llegaste!', subtitle: 'Califica tu experiencia' },
@@ -42,7 +43,7 @@ const STATUS_COPY: Record<string, { title: string; subtitle: string }> = {
 
 function progressFor(status: TripStatus): number {
   if (status === 'searching') return 0
-  if (status === 'driver_assigned') return 1
+  if (status === 'driver_assigned' || status === 'driver_arriving') return 1
   return 2
 }
 
@@ -105,7 +106,7 @@ export function TripTracking({ onFinished }: { onFinished: () => void }) {
   const driver = trip.driver
   const activePhase = progressFor(status)
   const isTraveling = status === 'in_progress'
-  const canCancel = status === 'searching' || status === 'driver_assigned'
+  const canCancel = status === 'searching' || status === 'driver_assigned' || status === 'driver_arriving'
   const paid = Boolean(trip.passenger_payment_confirmed)
   const driverLocation = driver?.location ?? null
   const eta = driver?.eta ?? Math.max(1, Math.round((driverLocation ? distanceKm(driverLocation, trip.origin) : 3) * 3))
@@ -170,7 +171,7 @@ export function TripTracking({ onFinished }: { onFinished: () => void }) {
               <p className="text-[13.5px] font-semibold text-foreground">{copy.title}</p>
               <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{copy.subtitle}</p>
             </div>
-            {status === 'driver_assigned' ? (
+            {status === 'driver_assigned' || status === 'driver_arriving' ? (
               <div className="text-right">
                 <p className="tabular text-[18px] font-semibold leading-none text-brand">{eta}</p>
                 <p className="text-[9.5px] text-muted-foreground">min</p>
@@ -207,177 +208,3 @@ export function TripTracking({ onFinished }: { onFinished: () => void }) {
               </p>
             </div>
           ) : null}
-
-          {(status === 'driver_assigned' || isTraveling) && driver ? (
-            <div className="flex items-center gap-3.5 rounded-2xl border border-white/[0.07] bg-card px-4 py-4">
-              <Avatar name={driver.name} size={54} />
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[15px] font-semibold text-foreground">{driver.name}</p>
-                <div className="mt-1 flex items-center gap-2">
-                  <RatingStars value={driver.rating || 5} size={12} />
-                  <span className="text-[11px] text-muted-foreground">{Number(driver.rating || 5).toFixed(1)}</span>
-                </div>
-                <p className="mt-1 truncate text-[11.5px] text-muted-foreground">
-                  {[driver.vehicle?.color, driver.vehicle?.make, driver.vehicle?.model].filter(Boolean).join(' ') || 'Vehículo'}
-                </p>
-                {driver.vehicle?.plate ? (
-                  <p className="mt-0.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-foreground/80">
-                    {driver.vehicle.plate}
-                  </p>
-                ) : null}
-              </div>
-              <div className="flex gap-2">
-                <a
-                  href={`tel:${driver.phone}`}
-                  aria-label="Llamar al conductor"
-                  className="pressable flex h-11 w-11 items-center justify-center rounded-full bg-brand text-brand-foreground"
-                >
-                  <Phone className="h-[18px] w-[18px]" />
-                </a>
-                <button
-                  type="button"
-                  onClick={() => void openExternal(`sms:${driver.phone}`)}
-                  aria-label="Enviar mensaje"
-                  className="pressable flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.06] text-foreground"
-                >
-                  <MessagesSquare className="h-[18px] w-[18px]" />
-                </button>
-              </div>
-            </div>
-          ) : null}
-
-          <div className="rounded-2xl border border-white/[0.06] bg-white/[0.02] px-4 py-4">
-            <div className="flex items-start gap-3">
-              <span className="mt-1 flex h-2.5 w-2.5 shrink-0 rounded-full bg-brand" />
-              <div className="min-w-0 flex-1">
-                <p className="text-[10.5px] uppercase tracking-[0.08em] text-muted-foreground/70">Recogida</p>
-                <p className="mt-0.5 text-[13px] font-medium leading-snug text-foreground">{trip.origin.address}</p>
-              </div>
-            </div>
-            <div className="ml-[4px] my-2 h-3 w-px bg-white/10" />
-            <div className="flex items-start gap-3">
-              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
-              <div className="min-w-0 flex-1">
-                <p className="text-[10.5px] uppercase tracking-[0.08em] text-muted-foreground/70">Destino</p>
-                <p className="mt-0.5 text-[13px] font-medium leading-snug text-foreground">{trip.destination.address}</p>
-              </div>
-            </div>
-          </div>
-
-          {status === 'pending_payment' ? (
-            <div className="space-y-3">
-              <div className="rounded-3xl border border-brand/20 bg-brand/[0.06] px-5 py-5 text-center">
-                <p className="text-[11px] uppercase tracking-[0.12em] text-muted-foreground">Total del viaje</p>
-                <p className="tabular mt-1 text-[32px] font-semibold leading-none text-foreground">{money(trip.price)}</p>
-                <p className="mt-2 text-[11.5px] text-muted-foreground">
-                  {paid ? 'Pago notificado. Esperando confirmación del conductor.' : 'Paga al conductor para finalizar.'}
-                </p>
-              </div>
-              {paid ? (
-                <div className="flex items-center gap-2 rounded-2xl border border-warning/25 bg-warning/[0.06] px-4 py-3">
-                  <Clock className="h-4 w-4 text-warning" />
-                  <p className="text-[11.5px] leading-relaxed text-warning">El conductor está verificando tu pago.</p>
-                </div>
-              ) : (
-                <ActionButton fullWidth icon={<Wallet className="h-4 w-4" />} onClick={() => setPaymentOpen(true)}>
-                  Ver datos de pago
-                </ActionButton>
-              )}
-            </div>
-          ) : null}
-
-          {status === 'waiting_for_rating' ? (
-            <div className="space-y-3">
-              <div className="flex flex-col items-center rounded-3xl border border-white/[0.06] bg-card px-5 py-6 text-center">
-                <span className="flex h-14 w-14 items-center justify-center rounded-full bg-brand/10 text-brand">
-                  <Star className="h-6 w-6" />
-                </span>
-                <p className="mt-3 text-[15px] font-semibold text-foreground">¿Cómo estuvo tu viaje?</p>
-                <p className="mt-1 max-w-[250px] text-[12px] leading-relaxed text-muted-foreground">
-                  Tu calificación ayuda a mantener la calidad de Avit.
-                </p>
-                <ActionButton className="mt-4" size="md" onClick={() => setRatingOpen(true)}>
-                  Calificar viaje
-                </ActionButton>
-              </div>
-            </div>
-          ) : null}
-
-          <div className="grid grid-cols-3 gap-2 rounded-2xl border border-white/[0.06] bg-white/[0.02] px-2 py-3">
-            <div className="text-center">
-              <p className="text-[10px] uppercase tracking-[0.08em] text-muted-foreground/70">Distancia</p>
-              <p className="tabular mt-1 text-[13px] font-semibold text-foreground">{Number(trip.distance_km || 0).toFixed(1)} km</p>
-            </div>
-            <div className="text-center">
-              <p className="text-[10px] uppercase tracking-[0.08em] text-muted-foreground/70">Duración</p>
-              <p className="tabular mt-1 text-[13px] font-semibold text-foreground">{formatDuration(trip.duration_minutes)}</p>
-            </div>
-            <div className="text-center">
-              <p className="text-[10px] uppercase tracking-[0.08em] text-muted-foreground/70">Tarifa</p>
-              <p className="tabular mt-1 text-[13px] font-semibold text-brand">{money(trip.price)}</p>
-            </div>
-          </div>
-
-          <div className="flex gap-2">
-            <ActionButton variant="secondary" size="md" fullWidth icon={<Share2 className="h-4 w-4" />} onClick={() => void shareTrip()}>
-              Compartir viaje
-            </ActionButton>
-            {canCancel ? (
-              <ActionButton variant="outline" size="md" fullWidth onClick={() => setCancelOpen(true)}>
-                Cancelar
-              </ActionButton>
-            ) : (
-              <ActionButton variant="outline" size="md" fullWidth icon={<ShieldCheck className="h-4 w-4" />} onClick={() => void openExternal('tel:911')}>
-                Emergencia
-              </ActionButton>
-            )}
-          </div>
-
-          {status === 'in_progress' ? (
-            <Pill tone="brand" className="mx-auto">
-              <ShieldCheck className="h-3 w-3" />
-              Viaje protegido · rastreo activo
-            </Pill>
-          ) : null}
-        </div>
-      </div>
-
-      <AnimatePresence>
-        <CancelTripSheet
-          open={cancelOpen}
-          onClose={() => setCancelOpen(false)}
-          onConfirm={(reason) => void cancelTrip(reason)}
-          loading={cancelling}
-        />
-        <PaymentSheet
-          open={paymentOpen}
-          onClose={() => setPaymentOpen(false)}
-          trip={trip}
-          onConfirmed={(nextStatus) => {
-            setActiveTrip({
-              ...trip,
-              passenger_payment_confirmed: true,
-              status: nextStatus === 'waiting_for_rating' ? 'waiting_for_rating' : 'pending_payment',
-            })
-          }}
-        />
-        <RatingSheet
-          open={ratingOpen}
-          onClose={() => {
-            setRatingOpen(false)
-            setRatingDismissed(true)
-          }}
-          tripId={trip.id}
-          name={driver?.name ?? 'tu conductor'}
-          mode="passenger"
-          onRated={() => {
-            setRatingOpen(false)
-            setActiveTrip(null)
-            toast.success('Gracias por calificar')
-            onFinished()
-          }}
-        />
-      </AnimatePresence>
-    </div>
-  )
-}
