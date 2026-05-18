@@ -208,3 +208,53 @@ export function TripTracking({ onFinished }: { onFinished: () => void }) {
               </p>
             </div>
           ) : null}
+
+          {(status === 'driver_assigned' || status === 'driver_arriving' || isTraveling) && driver ? (
+            <div className="flex items-center gap-3.5 rounded-2xl border border-white/[0.07] bg-card px-4 py-4">
+              <Avatar name={driver.name} size={54} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[15px] font-semibold text-foreground">{driver.name}</p>
+                <div className="mt-1 flex items-center gap-2">
+                  <RatingStars value={driver.rating || 5} size={12} />
+                  <span className="text-[11px] text-muted-foreground">{Number(driver.rating || 5).toFixed(1)}</span>
+                </div>
+                <p className="mt-1 truncate text-[11.5px] text-muted-foreground">
+                  {[driver.vehicle?.color, driver.vehicle?.make, driver.vehicle?.model].filter(Boolean).join(' ') || 'Vehículo'}
+                </p>
+                {driver.vehicle?.plate ? (
+                  <p className="mt-0.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-foreground/80">
+                    {driver.vehicle.plate}
+                  </p>
+                ) : null}
+              </div>
+              <div className="flex gap-2">
+                <a
+                  href={`tel:${driver.phone}`}
+                  aria-label="Llamar al conductor"
+                  className="pressable flex h-11 w-11 items-center justify-center rounded-full bg-brand text-brand-foreground"
+                >
+                  <Phone className="h-[18px] w-[18px]" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => void openExternal(`sms:${driver.phone}`)}
+                  aria-label="Enviar mensaje"
+                  className="pressable flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.06] text-foreground"
+                >
+                  <MessagesSquare className="h-[18px] w-[18px]" />
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          <div className="rounded-2xl border border-white/[0.06] bg-white/[0.02] px-4 py-4">
+            <div className="flex items-start gap-3">
+              <span className="mt-1 flex h-2.5 w-2.5 shrink-0 rounded-full bg-brand" />
+              <div className="min-w-0 flex-1">
+                <p className="text-[10.5px] uppercase tracking-[0.08em] text-muted-foreground/70">Recogida</p>
+                <p className="mt-0.5 text-[13px] font-medium leading-snug text-foreground">{trip.origin.address}</p>
+              </div>
+            </div>
+            <div className="ml-[4px] my-2 h-3 w-px bg-white/10" />
+            <div className="flex items-start gap-3">
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand" />
