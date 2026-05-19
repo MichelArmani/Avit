@@ -235,10 +235,6 @@ export const tripsApi = {
       method: 'POST',
       body: { rating, comment },
     }),
-  confirmPayment: (tripId: string) =>
-    apiRequest<{ id: string; status: string }>(`/trips/passenger/trips/${tripId}/confirm-payment`, {
-      method: 'POST',
-    }),
   getPaymentInfo: (tripId: string) =>
     apiRequest<PaymentInfoResponse>(`/trips/passenger/payment-info/${tripId}`),
 }
