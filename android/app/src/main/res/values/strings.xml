@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Avit</string>
+    <string name="title_activity_main">Avit</string>
+    <string name="package_name">com.avit.app</string>
+    <string name="custom_url_scheme">com.avit.app</string>
+</resources>
