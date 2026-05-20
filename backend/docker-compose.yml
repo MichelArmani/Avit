@@ -1,0 +1,38 @@
+# ============================================================================
+#  AVIT API · Despliegue en producción
+#
+#  Copia este archivo junto a tu `.env` en el servidor y ejecuta:
+#      docker compose up -d --build
+#
+#  Requisitos:
+#    · Un MySQL 8 accesible (aquí o en un servicio gestionado).
+#    · Un Nginx/Cloudflare delante para HTTPS (la API escucha en HTTP).
+# ============================================================================
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: avit-api:latest
+    container_name: avit-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      ENVIRONMENT: production
+      PORT: "3001"
+      TRUST_PROXY: "1"
+    ports:
+      - "127.0.0.1:3001:3001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:3001/health').status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
